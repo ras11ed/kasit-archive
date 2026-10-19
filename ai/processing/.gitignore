@@ -1,0 +1,12 @@
+# Local input documents and generated text must stay out of Git.
+local-inputs/
+results/
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.docx
+*.xlsx
+*.txt
