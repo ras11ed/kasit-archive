@@ -10,3 +10,15 @@ results/
 *.docx
 *.xlsx
 *.txt
+node_modules/
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.csv
+*.webp
+*.gif
+*.bmp
+*.doc
+*.xls
