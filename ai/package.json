@@ -1,0 +1,16 @@
+{
+  "name": "kasit-ai",
+  "private": true,
+  "type": "module",
+  "workspaces": ["rag", "analytics"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test analytics/statistics.test.mts && tsx rag/test-chunks.ts",
+    "setup:rag": "tsx rag/setup-rag.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
