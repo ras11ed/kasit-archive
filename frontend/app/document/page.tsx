@@ -1,10 +1,14 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import Swal from 'sweetalert2';
+import KasitArchiveAssistant from '@/components/KasitArchiveAssistant';
+function DocumentPreviewContent() {
+  const searchParams = useSearchParams();
+  const docId = searchParams.get('docId') || '1';
 
-export default function DocumentPreviewPage() {
   const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<'ar' | 'en'>('ar');
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
@@ -28,17 +32,18 @@ export default function DocumentPreviewPage() {
     textSecondary: isDark ? '#94a3b8' : '#475569',
     primaryBlue: '#2563eb',
     successGreen: '#10b981',
+    amberColor: '#d97706',
     shadow: isDark
       ? '0 10px 30px rgba(0, 0, 0, 0.4)'
       : '0 4px 20px rgba(0, 0, 0, 0.04)'
   };
 
-  // دالة التعامل مع التنبيه التفاعلي للحفظ والأرشفة (SweetAlert2)
   const handleConfirmArchive = async () => {
-    // 1. نافذة التأكيد (funx)
     const result = await Swal.fire({
       title: isRtl ? 'تأكيد الأرشفة' : 'Confirm Archiving',
-      text: isRtl ? 'هل أنت متأكد من حفظ وتخزين هذا المستند في الأرشيف النهائي؟' : 'Are you sure you want to save and archive this document?',
+      text: isRtl
+        ? 'هل أنت متأكد من حفظ وتخزين هذا المستند في الأرشيف النهائي؟'
+        : 'Are you sure you want to save and archive this document?',
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: isRtl ? 'نعم، حفظ المستند' : 'Yes, Save Document',
@@ -51,7 +56,6 @@ export default function DocumentPreviewPage() {
     });
 
     if (result.isConfirmed) {
-      // 2. نافذة الانتظار والتحميل (funy)
       Swal.fire({
         title: isRtl ? 'الرجاء الانتظار' : 'Please wait',
         text: isRtl ? 'جاري أرشفة البيانات في قاعدة البيانات...' : 'Saving data to database...',
@@ -65,11 +69,12 @@ export default function DocumentPreviewPage() {
         }
       });
 
-      // لمحاكاة حفظ البيانات في الباك إند (يمكنك ربطها بـ fetch لاحقاً)
       setTimeout(() => {
         Swal.fire({
           title: isRtl ? 'تمت الأرشفة بنجاح!' : 'Archived Successfully!',
-          text: isRtl ? 'تمت أرشفة وتخزين المستند في قاعدة البيانات بنجاح' : 'Document has been saved to database successfully',
+          text: isRtl
+            ? 'تمت أرشفة وتخزين المستند في قاعدة البيانات بنجاح'
+            : 'Document has been saved to database successfully',
           icon: 'success',
           confirmButtonText: isRtl ? 'حسناً' : 'OK',
           confirmButtonColor: styleConfig.primaryBlue,
@@ -129,7 +134,7 @@ export default function DocumentPreviewPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <button 
+          <button
             onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}
             style={{
               padding: '7px 14px', borderRadius: '8px',
@@ -141,7 +146,7 @@ export default function DocumentPreviewPage() {
             {isDark ? (isRtl ? 'الوضع النهاري' : 'Light Mode') : (isRtl ? 'الوضع الليلي' : 'Dark Mode')}
           </button>
 
-          <button 
+          <button
             onClick={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
             style={{
               padding: '7px 14px', borderRadius: '8px',
@@ -174,13 +179,15 @@ export default function DocumentPreviewPage() {
         gap: '24px'
       }}>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
           <div>
             <h1 style={{ fontSize: '24px', fontWeight: '900', color: styleConfig.textPrimary, margin: '0 0 6px 0' }}>
               {isRtl ? 'معاينة وأرشفة المستند الأكاديمي' : 'Document Preview & Archiving'}
             </h1>
             <p style={{ fontSize: '13px', color: styleConfig.textSecondary, fontWeight: '600', margin: 0 }}>
-              {isRtl ? 'مراجعة بيانات الاستخراج وتدقيق المطابقة قبل الاعتماد النهائي' : 'Review extraction details and verify compliance before final commit'}
+              {isRtl
+                ? 'مراجعة بيانات الاستخراج وتدقيق المطابقة قبل الاعتماد النهائي'
+                : 'Review extraction details and verify compliance before final commit'}
             </p>
           </div>
 
@@ -194,7 +201,7 @@ export default function DocumentPreviewPage() {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
-          
+
           {/* Card 1: Details */}
           <div style={{
             backgroundColor: styleConfig.cardBg,
@@ -228,18 +235,45 @@ export default function DocumentPreviewPage() {
                 <span style={{ fontSize: '12px', color: styleConfig.textSecondary, fontWeight: '700' }}>{isRtl ? 'دقة معالجة النموذج (AI Score):' : 'AI Score:'}</span>
                 <span style={{ fontSize: '12px', color: styleConfig.successGreen, fontWeight: '800' }}>98.4%</span>
               </div>
+
+              <div style={{ padding: '12px', borderRadius: '10px', backgroundColor: styleConfig.itemBg, display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '12px', color: styleConfig.textSecondary, fontWeight: '700' }}>{isRtl ? 'حالة تدقيق النص (OCR):' : 'OCR Review Status:'}</span>
+                <span style={{ fontSize: '12px', color: styleConfig.amberColor, fontWeight: '800' }}>
+                  {isRtl ? 'متاح للمراجعة والمطابقة' : 'Available for OCR Review'}
+                </span>
+              </div>
             </div>
 
-            <button 
-              onClick={handleConfirmArchive}
-              style={{
-                width: '100%', padding: '12px', borderRadius: '8px', backgroundColor: styleConfig.successGreen, color: '#fff',
-                fontSize: '13px', fontWeight: '800', border: 'none', cursor: 'pointer', marginTop: '12px',
-                boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)'
-              }}
-            >
-              {isRtl ? 'تأكيد الحفظ في الأرشيف النهائي ✓' : 'Confirm Final Archiving ✓'}
-            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '8px' }}>
+              <Link
+                href={`/ocr-review?docId=${encodeURIComponent(docId)}`}
+                style={{
+                  width: '100%',
+                  padding: '11px',
+                  borderRadius: '8px',
+                  backgroundColor: styleConfig.primaryBlue,
+                  color: '#fff',
+                  fontSize: '13px',
+                  fontWeight: '800',
+                  textDecoration: 'none',
+                  textAlign: 'center',
+                  boxShadow: '0 4px 14px rgba(37, 99, 235, 0.25)'
+                }}
+              >
+                {isRtl ? 'مراجعة واستخراج النص (OCR) ←' : 'Open OCR Review & Comparison →'}
+              </Link>
+
+              <button
+                onClick={handleConfirmArchive}
+                style={{
+                  width: '100%', padding: '12px', borderRadius: '8px', backgroundColor: styleConfig.successGreen, color: '#fff',
+                  fontSize: '13px', fontWeight: '800', border: 'none', cursor: 'pointer',
+                  boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)'
+                }}
+              >
+                {isRtl ? 'تأكيد الحفظ في الأرشيف النهائي ✓' : 'Confirm Final Archiving ✓'}
+              </button>
+            </div>
           </div>
 
           {/* Card 2: Document Viewer Placeholder */}
@@ -288,7 +322,7 @@ export default function DocumentPreviewPage() {
         backgroundColor: styleConfig.cardBg,
         borderTop: styleConfig.cardBorder,
         display: 'flex',
-       justifyContent: 'space-between',
+        justifyContent: 'space-between',
         alignItems: 'center',
         fontSize: '11px',
         color: styleConfig.textSecondary
@@ -298,7 +332,17 @@ export default function DocumentPreviewPage() {
           {isRtl ? 'جميع الحقوق محفوظة © 2026 - الجامعة الأردنية' : 'All rights reserved © 2026 - The University of Jordan'}
         </div>
       </footer>
+      
+      
 
     </div>
+  );
+}
+
+export default function DocumentPreviewPage() {
+  return (
+    <Suspense fallback={null}>
+      <DocumentPreviewContent />
+    </Suspense>
   );
 }

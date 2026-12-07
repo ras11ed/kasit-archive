@@ -1,9 +1,69 @@
 'use client';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+
+interface CurrentUser {
+  id?: string | number;
+  name?: string;
+  email?: string;
+  role?: string;
+}
+
+const ADMIN_ROLES = ['admin', 'super_admin', 'مشرف', 'مدير النظام'];
+
+function extractUserObject(raw: unknown): CurrentUser | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.user && typeof obj.user === 'object') {
+    return obj.user as CurrentUser;
+  }
+  if (obj.data && typeof obj.data === 'object') {
+    const dataObj = obj.data as Record<string, unknown>;
+    if (dataObj.user && typeof dataObj.user === 'object') {
+      return dataObj.user as CurrentUser;
+    }
+    return dataObj as CurrentUser;
+  }
+  return obj as CurrentUser;
+}
+
+function readStoredUser(): CurrentUser | null {
+  const keys = ['user', 'currentUser', 'authUser', 'auth', 'profile', 'session'];
+  for (const key of keys) {
+    try {
+      const fromLocal = localStorage.getItem(key);
+      if (fromLocal) {
+        const parsed = extractUserObject(JSON.parse(fromLocal));
+        if (parsed && (parsed.role || parsed.email || parsed.name)) {
+          return parsed;
+        }
+      }
+      const fromSession = sessionStorage.getItem(key);
+      if (fromSession) {
+        const parsed = extractUserObject(JSON.parse(fromSession));
+        if (parsed && (parsed.role || parsed.email || parsed.name)) {
+          return parsed;
+        }
+      }
+    } catch {
+      // تجاهل القيم غير القابلة للتحليل كـ JSON
+    }
+  }
+  return null;
+}
+
+function hasAdminRole(role?: string): boolean {
+  if (!role) return false;
+  return ADMIN_ROLES.includes(role.trim().toLowerCase()) || ADMIN_ROLES.includes(role.trim());
+}
 
 export default function CleanAdminControlPanelPage() {
+  const router = useRouter();
   const [mounted, setMounted] = useState(false);
+  const [authStatus, setAuthStatus] = useState<'checking' | 'authorized' | 'denied'>('checking');
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+
   const [lang, setLang] = useState<'ar' | 'en'>('ar');
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [activeTab, setActiveTab] = useState<'pending' | 'members'>('pending');
@@ -27,14 +87,53 @@ export default function CleanAdminControlPanelPage() {
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+
+    const verifyAdminAccess = async () => {
+      const cachedUser = readStoredUser();
+      if (cachedUser) {
+        setCurrentUser(cachedUser);
+        if (hasAdminRole(cachedUser.role)) {
+          setAuthStatus('authorized');
+        }
+      }
+
+      try {
+        const res = await fetch('/api/auth/me', {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store'
+        });
+
+        if (res.ok) {
+          const payload = await res.json();
+          const apiUser = extractUserObject(payload);
+          if (apiUser) {
+            setCurrentUser(apiUser);
+            if (hasAdminRole(apiUser.role)) {
+              setAuthStatus('authorized');
+              return;
+            }
+          }
+        }
+      } catch {
+        // في حال عدم جاهزية /api/auth/me نعتمد على البيانات المحلية إن كانت موجودة
+      }
+
+      if (!cachedUser || !hasAdminRole(cachedUser.role)) {
+        setAuthStatus('denied');
+        // إذا أردت التحويل التلقائي الفوري للمستخدم غير المخول، احذف علامتي // من السطر التالي:
+        // router.replace('/dashboard');
+      }
+    };
+
+    verifyAdminAccess();
+  }, [router]);
 
   if (!mounted) return null;
 
   const isRtl = lang === 'ar';
   const isDark = theme === 'dark';
 
-  // ألوان مريحة وعملية بدون خلفيات صور
   const styleConfig = {
     bg: isDark ? '#0b0f19' : '#f8fafc',
     cardBg: isDark ? '#151e32' : '#ffffff',
@@ -47,6 +146,76 @@ export default function CleanAdminControlPanelPage() {
       ? '0 10px 30px rgba(0, 0, 0, 0.4)'
       : '0 4px 20px rgba(0, 0, 0, 0.04)'
   };
+
+  if (authStatus === 'checking') {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        backgroundColor: styleConfig.bg,
+        color: styleConfig.textPrimary,
+        fontFamily: isRtl ? "'Cairo', sans-serif" : "'Plus Jakarta Sans', sans-serif",
+        direction: isRtl ? 'rtl' : 'ltr',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontSize: '14px',
+        fontWeight: '700'
+      }}>
+        {isRtl ? 'جاري التحقق من صلاحيات المشرف...' : 'Verifying administrator permissions...'}
+      </div>
+    );
+  }
+
+  if (authStatus === 'denied') {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        backgroundColor: styleConfig.bg,
+        color: styleConfig.textPrimary,
+        fontFamily: isRtl ? "'Cairo', sans-serif" : "'Plus Jakarta Sans', sans-serif",
+        direction: isRtl ? 'rtl' : 'ltr',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '24px'
+      }}>
+        <div style={{
+          maxWidth: '460px',
+          width: '100%',
+          backgroundColor: styleConfig.cardBg,
+          border: styleConfig.cardBorder,
+          borderRadius: '16px',
+          padding: '28px',
+          boxShadow: styleConfig.shadow,
+          textAlign: 'center'
+        }}>
+          <h1 style={{ fontSize: '20px', fontWeight: '900', margin: '0 0 10px 0' }}>
+            {isRtl ? 'غير مصرح لك بالدخول إلى لوحة المشرف' : 'Access Denied — Admin Only'}
+          </h1>
+          <p style={{ fontSize: '13px', color: styleConfig.textSecondary, fontWeight: '600', margin: '0 0 20px 0' }}>
+            {isRtl
+              ? `حسابك الحالي${currentUser?.role ? ` (${currentUser.role})` : ''} لا يملك صلاحية الوصول إلى هذه الصفحة.`
+              : `Your current account${currentUser?.role ? ` (${currentUser.role})` : ''} does not have administrator privileges.`}
+          </p>
+          <Link
+            href="/dashboard"
+            style={{
+              display: 'inline-block',
+              padding: '9px 20px',
+              borderRadius: '8px',
+              backgroundColor: styleConfig.primaryBlue,
+              color: '#fff',
+              fontSize: '12px',
+              fontWeight: '800',
+              textDecoration: 'none'
+            }}
+          >
+            {isRtl ? '← العودة للوحة الرئيسية' : '← Back to Dashboard'}
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const handleAction = (id: number) => {
     setRequests(prev => prev.filter(req => req.id !== id));
@@ -71,7 +240,7 @@ export default function CleanAdminControlPanelPage() {
         @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
       `}</style>
 
-      {/* 1. الشريط العلوي (Header) - أبيض/كحلي مؤسسي نظيف بدون خلفيات ملونة */}
+      {/* 1. الشريط العلوي (Header) */}
       <header style={{
         padding: '14px 48px',
         display: 'flex',
@@ -95,14 +264,15 @@ export default function CleanAdminControlPanelPage() {
               KASIT ARCHIVE
             </span>
             <span style={{ fontSize: '11px', color: styleConfig.primaryBlue, fontWeight: '700' }}>
-              {isRtl ? 'لوحة تحكم المشرف' : 'Admin Control Panel'}
+              {isRtl
+                ? `لوحة تحكم المشرف${currentUser?.name ? ` • ${currentUser.name}` : ''}`
+                : `Admin Control Panel${currentUser?.name ? ` • ${currentUser.name}` : ''}`}
             </span>
           </div>
         </div>
 
-        {/* أزرار التحكم بدون أيقونات القمر أو الزحمة */}
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <button 
+          <button
             onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}
             style={{
               padding: '7px 14px', borderRadius: '8px',
@@ -114,7 +284,7 @@ export default function CleanAdminControlPanelPage() {
             {isDark ? (isRtl ? 'الوضع النهاري' : 'Light Mode') : (isRtl ? 'الوضع الليلي' : 'Dark Mode')}
           </button>
 
-          <button 
+          <button
             onClick={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
             style={{
               padding: '7px 14px', borderRadius: '8px',
@@ -144,7 +314,6 @@ export default function CleanAdminControlPanelPage() {
         width: '100%'
       }}>
 
-        {/* عنوان الصفحة */}
         <div style={{ textAlign: 'center', marginBottom: '28px' }}>
           <h1 style={{ fontSize: '26px', fontWeight: '900', color: styleConfig.textPrimary, margin: '0 0 6px 0' }}>
             {isRtl ? 'لوحة تحكم المشرف' : 'Admin Control Panel'}
@@ -154,7 +323,6 @@ export default function CleanAdminControlPanelPage() {
           </p>
         </div>
 
-        {/* التبويبات الرسمية */}
         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '24px' }}>
           <div style={{
             display: 'inline-flex', gap: '4px',
@@ -186,7 +354,6 @@ export default function CleanAdminControlPanelPage() {
           </div>
         </div>
 
-        {/* البطاقة الإدارية الرئيسية */}
         <div style={{
           backgroundColor: styleConfig.cardBg,
           border: styleConfig.cardBorder,
@@ -282,5 +449,4 @@ export default function CleanAdminControlPanelPage() {
 
     </div>
   );
-  
 }

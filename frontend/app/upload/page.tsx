@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import Swal from 'sweetalert2'; // استدعاء مكتبة SweetAlert2
+import Swal from 'sweetalert2';
 
 export default function CleanUploadKasitArchivePage() {
   const [mounted, setMounted] = useState(false);
@@ -10,8 +10,9 @@ export default function CleanUploadKasitArchivePage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [showResults, setShowResults] = useState(false);
   const [selectedDocType, setSelectedDocType] = useState('الاعتماد الوطني الأردني (معايير HEAC)');
-  
+
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [uploadedDocId, setUploadedDocId] = useState<string>('');
 
   useEffect(() => {
     setMounted(true);
@@ -37,10 +38,33 @@ export default function CleanUploadKasitArchivePage() {
       : '0 4px 20px rgba(0, 0, 0, 0.04)'
   };
 
+  const savePendingOcrDoc = (
+    file: File,
+    docId?: string,
+    extractedTextFromApi?: string,
+    confidenceFromApi?: number
+  ) => {
+    try {
+      const previewUrl = URL.createObjectURL(file);
+      const pendingDoc = {
+        id: docId || `uploaded-${Date.now()}`,
+        name: file.name,
+        status: 'بانتظار المراجعة',
+        confidence: typeof confidenceFromApi === 'number' ? confidenceFromApi : 78,
+        extractedText:
+          extractedTextFromApi ||
+          `نص مستخرج للملف: ${file.name}\nالتصنيف: ${selectedDocType}\nيرجى مراجعة النص ومطابقته مع المستند الأصلي قبل الاعتماد.`,
+        imageUrl: previewUrl,
+      };
+      sessionStorage.setItem('pendingOcrDoc', JSON.stringify(pendingDoc));
+    } catch {
+      // تجاهل أي خطأ في التخزين المحلي
+    }
+  };
+
   const handleProcess = (e: React.FormEvent) => {
     e.preventDefault();
 
-    // التحقق من إرفاق الملف باستخدام SweetAlert2
     if (!uploadedFile) {
       Swal.fire({
         icon: 'warning',
@@ -54,6 +78,7 @@ export default function CleanUploadKasitArchivePage() {
       return;
     }
 
+    savePendingOcrDoc(uploadedFile, uploadedDocId || undefined);
     setIsProcessing(true);
     setTimeout(() => {
       setIsProcessing(false);
@@ -80,6 +105,28 @@ export default function CleanUploadKasitArchivePage() {
       const data = await response.json();
 
       if (response.ok) {
+        const returnedId =
+          data?.id || data?.document?.id || data?.data?.id || '';
+        const returnedText =
+          data?.extractedText || data?.text || data?.document?.extractedText || '';
+        const returnedConfidence =
+          typeof data?.confidence === 'number'
+            ? data.confidence
+            : typeof data?.document?.confidence === 'number'
+            ? data.document.confidence
+            : undefined;
+
+        if (returnedId) {
+          setUploadedDocId(String(returnedId));
+        }
+
+        savePendingOcrDoc(
+          file,
+          returnedId ? String(returnedId) : undefined,
+          returnedText,
+          returnedConfidence
+        );
+
         Swal.fire({
           icon: 'success',
           title: isRtl ? 'تم الرفع بنجاح' : 'Success',
@@ -112,6 +159,14 @@ export default function CleanUploadKasitArchivePage() {
       });
     }
   };
+
+  const ocrReviewHref = uploadedDocId
+    ? `/ocr-review?docId=${encodeURIComponent(uploadedDocId)}`
+    : '/ocr-review';
+
+  const documentPreviewHref = uploadedDocId
+    ? `/document?docId=${encodeURIComponent(uploadedDocId)}`
+    : '/document';
 
   return (
     <div style={{
@@ -162,7 +217,7 @@ export default function CleanUploadKasitArchivePage() {
         </div>
 
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <button 
+          <button
             onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}
             style={{
               padding: '7px 14px', borderRadius: '8px',
@@ -174,7 +229,7 @@ export default function CleanUploadKasitArchivePage() {
             {isDark ? (isRtl ? 'الوضع النهاري' : 'Light Mode') : (isRtl ? 'الوضع الليلي' : 'Dark Mode')}
           </button>
 
-          <button 
+          <button
             onClick={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
             style={{
               padding: '7px 14px', borderRadius: '8px',
@@ -229,7 +284,7 @@ export default function CleanUploadKasitArchivePage() {
         </div>
 
         <form onSubmit={handleProcess} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
-          
+
           <div style={{
             backgroundColor: styleConfig.cardBg,
             border: styleConfig.cardBorder,
@@ -331,7 +386,7 @@ export default function CleanUploadKasitArchivePage() {
               <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: styleConfig.textSecondary, marginBottom: '4px' }}>
                 {isRtl ? 'نوع المستند الأكاديمي' : 'Document Type'}
               </label>
-              <select 
+              <select
                 value={selectedDocType}
                 onChange={(e) => setSelectedDocType(e.target.value)}
                 style={{
@@ -372,38 +427,39 @@ export default function CleanUploadKasitArchivePage() {
               <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: styleConfig.textSecondary, marginBottom: '6px' }}>
                 {isRtl ? 'إرفاق ملف المستند (PDF)' : 'Attach Document (PDF)'}
               </label>
-              
+
               <label style={{
                 display: 'block',
                 border: uploadedFile ? '2px dashed #10b981' : `2px dashed ${styleConfig.primaryBlue}`,
                 borderRadius: '12px',
                 padding: '24px 16px',
                 textAlign: 'center',
-                backgroundColor: uploadedFile 
+                backgroundColor: uploadedFile
                   ? (isDark ? 'rgba(16, 185, 129, 0.08)' : '#f0fdf4')
                   : (isDark ? 'rgba(37, 99, 235, 0.05)' : '#eff6ff'),
                 cursor: 'pointer',
                 transition: 'all 0.2s ease'
               }}>
-                <input 
-                  type="file" 
+                <input
+                  type="file"
                   accept=".pdf,.doc,.docx"
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     const selectedFile = e.target.files?.[0];
                     if (selectedFile) {
                       setUploadedFile(selectedFile);
+                      savePendingOcrDoc(selectedFile);
                       handleUpload(selectedFile);
                     }
-                  }} 
+                  }}
                 />
                 <div style={{ fontSize: '13px', fontWeight: '800', color: uploadedFile ? '#10b981' : styleConfig.primaryBlue, marginBottom: '4px' }}>
-                  {uploadedFile 
-                    ? `✓ تم إرفاق الملف: ${uploadedFile.name}` 
+                  {uploadedFile
+                    ? `✓ تم إرفاق الملف: ${uploadedFile.name}`
                     : (isRtl ? 'اسحب ملف الـ PDF هنا أو انقر للاختيار' : 'Drag & Drop PDF file here or click to browse')}
                 </div>
                 <div style={{ fontSize: '11px', color: styleConfig.textSecondary, fontWeight: '600' }}>
-                  {uploadedFile 
+                  {uploadedFile
                     ? (isRtl ? 'الملف جاهز الآن للمعالجة والأرشفة' : 'File ready for processing')
                     : (isRtl ? 'يدعم ملفات الخطط، التعديلات، ومحاضر الاجتماعات الرسمية' : 'Supports official plans, updates, and meeting minutes')}
                 </div>
@@ -424,6 +480,7 @@ export default function CleanUploadKasitArchivePage() {
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            flexWrap: 'wrap',
             gap: '16px'
           }}>
             <div>
@@ -436,14 +493,14 @@ export default function CleanUploadKasitArchivePage() {
                 </span>
               </div>
               <div style={{ fontSize: '12px', color: styleConfig.textSecondary, fontWeight: '600' }}>
-                {isRtl 
+                {isRtl
                   ? `التصنيف: ${selectedDocType} • الموعد النهائي: 01-11-2026 • الحالة: مطابقة كاملة لشروط الجودة`
                   : `Classification: ${selectedDocType} • Deadline: 01-11-2026 • Status: Fully Compliant`}
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-              <button 
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
                 type="button"
                 onClick={handleCancel}
                 style={{
@@ -455,9 +512,20 @@ export default function CleanUploadKasitArchivePage() {
                 {isRtl ? 'إلغاء العملية' : 'Cancel Process'}
               </button>
 
-              <button 
+              <Link
+                href={ocrReviewHref}
+                style={{
+                  padding: '10px 18px', borderRadius: '8px', backgroundColor: styleConfig.primaryBlue, color: '#fff',
+                  fontSize: '12px', fontWeight: '800', textDecoration: 'none',
+                  boxShadow: '0 4px 12px rgba(37, 99, 235, 0.25)'
+                }}
+              >
+                {isRtl ? 'مراجعة النص (OCR) ←' : 'Review OCR Text →'}
+              </Link>
+
+              <button
                 type="button"
-                onClick={() => window.location.href = '/document'}
+                onClick={() => { window.location.href = documentPreviewHref; }}
                 style={{
                   padding: '10px 20px', borderRadius: '8px', backgroundColor: '#10b981', color: '#fff',
                   fontSize: '12px', fontWeight: '800', border: 'none', cursor: 'pointer',
