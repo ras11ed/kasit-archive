@@ -9,7 +9,9 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@auth0/nextjs-auth0": "^4.33.0",
     "@neondatabase/serverless": "^1.2.0",
+    "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "next": "16.4.1",
     "react": "19.3.0",
