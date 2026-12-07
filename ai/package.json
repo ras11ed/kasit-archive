@@ -5,7 +5,7 @@
   "workspaces": ["rag", "analytics"],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test analytics/statistics.test.mts && tsx rag/test-chunks.ts",
+    "test": "tsx --test analytics/*.test.mts && tsx rag/test-chunks.ts",
     "setup:rag": "tsx rag/setup-rag.ts"
   },
   "devDependencies": {

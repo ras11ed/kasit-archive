@@ -33,7 +33,15 @@ Embeddings use `Xenova/multilingual-e5-small`, 384 dimensions, CPU q8,
 normalized mean pooling and query/passage prefixes. Initial model download needs
 internet access. Chunking uses 800 characters with 120-character overlap.
 Queries use cosine distance. No HNSW index is created by the setup script.
-The document agent uses up to two Gemini calls with a 60-second timeout per call.
+The document agent uses up to two generation steps. Each HTTP attempt has a
+15-second timeout. Before the first successful response, it can try up to three
+models on temporary server failures, retired models or connection failures.
+Set `GEMINI_FALLBACK_MODELS` to a comma-separated list of compatible Gemini models
+available to the project's API key. Defaults are `gemini-flash-lite-latest` and
+`gemini-2.5-flash-lite`. A fallback model is retained for the rest of a document
+agent session. Tool-call signatures are never transferred between models.
+Quota and authentication failures are returned without cycling models. If all
+models fail, generation remains unavailable and the caller receives an error.
 
 ## Analytics integration
 
@@ -55,6 +63,11 @@ const result = executeAnalyticsPlan(plan, approvedRecords, permittedIds)
 ```
 
 The planner selects getStatistics, compareYears, document search or clarification.
+Common unambiguous enrollment count questions that match the approved catalog
+are routed locally, including Arabic AI abbreviations and English questions.
+These questions require no Gemini call. The local router only uses supported
+department totals and exact available periods. Other questions use the model
+planner. Database access and approved records must still be available.
 Arithmetic and source construction are deterministic. The scope is provided by
 the server, independently of model arguments. Authentication and authorized
 record retrieval remain the backend's responsibility.

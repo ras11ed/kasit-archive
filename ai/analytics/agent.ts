@@ -1,4 +1,5 @@
 import { compareYears, getStatistics, type MetricRecord } from './statistics.ts';
+import { createGeminiSession } from './gemini-request.ts';
 
 export interface AnalyticsAnswer {
   status: 'answered' | 'insufficient_evidence';
@@ -10,6 +11,40 @@ export interface AnalyticsAnswer {
 export interface AnalyticsPlan {
   name: 'getStatistics' | 'compareYears' | 'searchDocuments' | 'clarify';
   args: Record<string, unknown>;
+}
+
+export function planAvailableStatistics(question: string, records: readonly MetricRecord[], allowedDocumentIds: readonly string[]): AnalyticsPlan | undefined {
+  const normalize = (value: string) => value.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ًٌٍَُِّْ]/g, '').replace(/\s+/g, ' ').trim();
+  const text = normalize(question);
+  const enrollment = /طلاب|طلبه|students?|enrol+ment/.test(text);
+  const count = /كم|عدد|how many|count|number|قارن|مقارن|compare/.test(text);
+  if (!enrollment || !count || /نسب|اكثر|اكبر|اقل|اعلى|ترتيب|توقع|percent|highest|lowest|rank|predict|تخصص|major/.test(text)) return;
+  if (/دكتور|ماجستير|بكالور|phd|master|bachelor|السنه الاولى|السنه الثانيه|سنه اولى|سنه ثانيه/.test(text)) return;
+  const allowed = new Set(allowedDocumentIds);
+  const available = records.filter(row => row.approved && allowed.has(row.documentId) && row.degree === 'all');
+  if (!available.length) return;
+  const departments = [...new Set(available.map(row => row.department))];
+  const matchingDepartments = departments.filter(name => text.includes(normalize(name)) || (normalize(name) === 'الذكاء الاصطناعي' && /\bai\b|artificial intelligence/.test(text)));
+  const allDepartments = /كل قسم|جميع الاقسام|كل الاقسام|حسب الاقسام|all departments|each department/.test(text);
+  if (matchingDepartments.length > 1 || (matchingDepartments.length && allDepartments)) return;
+  if (!matchingDepartments.length && !allDepartments && !/الكليه|college|faculty/.test(text)) return;
+  if (!matchingDepartments.length && /قسم|department/.test(text) && !allDepartments) return;
+  const years = [...new Set(text.match(/\b(?:19|20)\d{2}\b/g) ?? [])];
+  const snapshots = [...new Set(available.map(row => row.snapshot))];
+  const exactDates = question.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? [];
+  const department = matchingDepartments[0];
+  const comparison = /قارن|مقارن|compare|comparison/.test(text);
+  if (comparison) {
+    if (years.length !== 2) return;
+    const periods = years.map(year => snapshots.filter(date => date.startsWith(year + '-')));
+    if (periods.some(period => period.length !== 1)) return { name: 'clarify', args: { message: 'المقارنة تحتاج إحصائية معتمدة لكل فترة. المتوفر حاليًا: ' + snapshots.join('، ') } };
+    if (exactDates.length) return;
+    return { name: 'compareYears', args: { fromSnapshot: periods[0][0], toSnapshot: periods[1][0], degree: 'all', ...(department ? { department } : {}) } };
+  }
+  if (years.length > 1) return;
+  const periods = exactDates.length === 1 ? snapshots.filter(date => date === exactDates[0]) : years.length === 1 ? snapshots.filter(date => date.startsWith(years[0] + '-')) : snapshots;
+  if (periods.length !== 1) return { name: 'clarify', args: { message: 'حددي تاريخ الإحصائية المطلوبة. التواريخ المعتمدة المتوفرة: ' + snapshots.join('، ') } };
+  return { name: 'getStatistics', args: { snapshot: periods[0], degree: 'all', ...(department ? { department } : {}) } };
 }
 
 const textParameter = { type: 'STRING' };
@@ -39,6 +74,8 @@ export async function planAnalytics(
   records: readonly MetricRecord[],
   allowedDocumentIds: readonly string[],
 ): Promise<AnalyticsPlan> {
+  const local = planAvailableStatistics(question, records, allowedDocumentIds);
+  if (local) return local;
   const allowed = new Set(allowedDocumentIds);
   const catalog = [...new Set(records.filter(row => row.approved && allowed.has(row.documentId)).map(row => JSON.stringify({
     snapshot: row.snapshot, academicYear: row.academicYear, degree: row.degree, department: row.department,
@@ -46,7 +83,8 @@ export async function planAnalytics(
   const model = process.env.GEMINI_MODEL;
   const apiKey = process.env.GEMINI_API_KEY;
   if (!model || !/^gemini-[\w.-]+$/.test(model) || !apiKey) throw new Error('إعدادات Gemini ناقصة أو غير صالحة.');
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const requestGemini = createGeminiSession();
+  const response = await requestGemini(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
@@ -78,6 +116,10 @@ export async function planAnalytics(
     throw new Error('لم يحدد الوكيل أداة واحدة صالحة.');
   }
   if (!call.args || typeof call.args !== 'object' || Array.isArray(call.args)) throw new Error('معاملات الأداة غير صالحة.');
+  const normalizedQuestion = question.replace(/[أإآ]/g, 'ا');
+  if (['getStatistics', 'compareYears'].includes(call.name) && /كل\s+قسم|جميع\s+الاقسام|حسب\s+الاقسام|all departments|each department/i.test(normalizedQuestion)) {
+    delete call.args.department;
+  }
   return { name: call.name, args: call.args };
 }
 

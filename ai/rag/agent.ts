@@ -1,3 +1,4 @@
+import { createGeminiSession } from './gemini-request';
 import "dotenv/config";
 import type {
   AskInput,
@@ -166,6 +167,7 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
 لا تستخدم status="answered" لرسالة اعتذار أو عدم توفر معلومات، ولا تضع قائمة مراجع فارغة مع answered.
 عند توفر دليل كاف استخدم status="answered"، وضع استشهادًا مثل [1] لكل معلومة، واجعل references تطابق أرقام الاستشهادات المستخدمة فقط.
 `;
+  const requestGemini = createGeminiSession();
   for (let step = 0; step < 2; step++) {
     const allowedFunctions =
       step === 0
@@ -174,7 +176,7 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
           ? ["finish_answer"]
           : ["search_documents", "finish_answer"];
 
-    const response = await fetch(
+    const response = await requestGemini(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: "POST",

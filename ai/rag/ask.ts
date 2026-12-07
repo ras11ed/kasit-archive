@@ -1,3 +1,4 @@
+import { createGeminiSession } from './gemini-request';
 import "dotenv/config";
 import type { AskInput, AskResult } from "./types";
 import { searchDocuments } from "./search-documents";
@@ -64,7 +65,8 @@ export async function ask(input: AskInput): Promise<AskResult> {
 في حالة insufficient_evidence اجعل references قائمة فارغة.
 `;
 
-  const response = await fetch(
+  const requestGemini = createGeminiSession();
+  const response = await requestGemini(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
       method: "POST",
