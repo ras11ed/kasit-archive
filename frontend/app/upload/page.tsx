@@ -3,13 +3,36 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Swal from 'sweetalert2';
 
+interface AcademicProgram {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+}
+
+// خيارات مؤقتة للعرض حتى يزوّدنا راشد بمسار GET للبرامج المسموحة للمستخدم
+const FALLBACK_PROGRAMS: AcademicProgram[] = [
+  {
+    id: '',
+    nameAr: 'اختر البرنامج الأكاديمي (أو أدخل UUID البرنامج)',
+    nameEn: 'Select Academic Program (or enter program UUID)',
+  },
+];
+
 export default function CleanUploadKasitArchivePage() {
   const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<'ar' | 'en'>('ar');
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
+
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadStatusText, setUploadStatusText] = useState<string>('');
+  const [uploadErrorText, setUploadErrorText] = useState<string>('');
+
   const [isProcessing, setIsProcessing] = useState(false);
   const [showResults, setShowResults] = useState(false);
   const [selectedDocType, setSelectedDocType] = useState('الاعتماد الوطني الأردني (معايير HEAC)');
+
+  const [programs, setPrograms] = useState<AcademicProgram[]>(FALLBACK_PROGRAMS);
+  const [selectedProgramId, setSelectedProgramId] = useState<string>('');
 
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [uploadedDocId, setUploadedDocId] = useState<string>('');
@@ -17,6 +40,40 @@ export default function CleanUploadKasitArchivePage() {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // محاولة جلب البرامج المتاحة للمستخدم عند توفر GET endpoint من الـ Backend
+  useEffect(() => {
+    if (!mounted) return;
+    let cancelled = false;
+
+    const loadUserPrograms = async () => {
+      try {
+        const res = await fetch('/api/programs', { credentials: 'include' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : data?.programs;
+        if (!cancelled && Array.isArray(list) && list.length > 0) {
+          const normalized: AcademicProgram[] = list.map((item: Record<string, unknown>) => ({
+            id: String(item.id ?? item.programId ?? ''),
+            nameAr: String(item.nameAr ?? item.name_ar ?? item.name ?? item.title ?? item.id ?? ''),
+            nameEn: String(item.nameEn ?? item.name_en ?? item.name ?? item.title ?? item.id ?? ''),
+          }));
+          setPrograms(normalized);
+          const firstValid = normalized.find((p) => p.id);
+          if (firstValid) {
+            setSelectedProgramId(firstValid.id);
+          }
+        }
+      } catch {
+        // نبقي على القائمة المبدئية لحين جاهزية GET endpoint البرامج
+      }
+    };
+
+    loadUserPrograms();
+    return () => {
+      cancelled = true;
+    };
+  }, [mounted]);
 
   if (!mounted) return null;
 
@@ -38,6 +95,13 @@ export default function CleanUploadKasitArchivePage() {
       : '0 4px 20px rgba(0, 0, 0, 0.04)'
   };
 
+  const formatFileSize = (bytes: number) => {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
   const savePendingOcrDoc = (
     file: File,
     docId?: string,
@@ -49,6 +113,7 @@ export default function CleanUploadKasitArchivePage() {
       const pendingDoc = {
         id: docId || `uploaded-${Date.now()}`,
         name: file.name,
+        programId: selectedProgramId || undefined,
         status: 'بانتظار المراجعة',
         confidence: typeof confidenceFromApi === 'number' ? confidenceFromApi : 78,
         extractedText:
@@ -62,51 +127,30 @@ export default function CleanUploadKasitArchivePage() {
     }
   };
 
-  const handleProcess = (e: React.FormEvent) => {
-    e.preventDefault();
+  const uploadToBackend = async (file: File, programId: string): Promise<string | null> => {
+    if (isUploading) return null;
 
-    if (!uploadedFile) {
-      Swal.fire({
-        icon: 'warning',
-        title: isRtl ? 'تنبيه هام' : 'Warning',
-        text: isRtl ? 'يرجى إرفاق ملف الـ PDF أولاً لبدء المعالجة والأرشفة!' : 'Please attach a PDF file first!',
-        confirmButtonText: 'حسناً',
-        confirmButtonColor: '#2563eb',
-        background: isDark ? '#151e32' : '#fff',
-        color: isDark ? '#f8fafc' : '#0f172a'
-      });
-      return;
-    }
-
-    savePendingOcrDoc(uploadedFile, uploadedDocId || undefined);
-    setIsProcessing(true);
-    setTimeout(() => {
-      setIsProcessing(false);
-      setShowResults(true);
-    }, 1200);
-  };
-
-  const handleCancel = () => {
-    setShowResults(false);
-  };
-
-  const handleUpload = async (file: File) => {
-    if (!file) return;
+    setIsUploading(true);
+    setUploadErrorText('');
+    setUploadStatusText(isRtl ? 'جاري الرفع... (Uploading...)' : 'Uploading...');
 
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('programId', programId.trim());
 
     try {
       const response = await fetch('/api/documents/upload', {
         method: 'POST',
         body: formData,
+        credentials: 'include',
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (response.ok) {
-        const returnedId =
-          data?.id || data?.document?.id || data?.data?.id || '';
+        const returnedId = String(
+          data?.document?.id || data?.id || data?.data?.id || ''
+        );
         const returnedText =
           data?.extractedText || data?.text || data?.document?.extractedText || '';
         const returnedConfidence =
@@ -117,47 +161,166 @@ export default function CleanUploadKasitArchivePage() {
             : undefined;
 
         if (returnedId) {
-          setUploadedDocId(String(returnedId));
+          setUploadedDocId(returnedId);
         }
 
         savePendingOcrDoc(
           file,
-          returnedId ? String(returnedId) : undefined,
+          returnedId || undefined,
           returnedText,
           returnedConfidence
         );
 
+        const successMsg =
+          data?.message ||
+          (isRtl ? 'تم رفع الملف بنجاح إلى النظام!' : 'Upload Successful');
+
+        setUploadStatusText(isRtl ? `نجح الرفع: ${successMsg}` : `Upload Successful: ${successMsg}`);
+        setUploadErrorText('');
+
         Swal.fire({
           icon: 'success',
-          title: isRtl ? 'تم الرفع بنجاح' : 'Success',
-          text: isRtl ? 'تم رفع الملف بنجاح إلى النظام!' : 'File uploaded successfully!',
+          title: isRtl ? 'تم الرفع بنجاح' : 'Upload Successful',
+          text: successMsg,
           timer: 1500,
           showConfirmButton: false,
           background: isDark ? '#151e32' : '#fff',
           color: isDark ? '#f8fafc' : '#0f172a'
         });
-        console.log('Upload success:', data);
+
+        return returnedId || null;
       } else {
+        const backendError =
+          data?.error ||
+          data?.message ||
+          (isRtl ? 'فشل رفع الملف، تحقق من الصلاحيات أو البيانات.' : 'Upload Failed');
+
+        setUploadStatusText(isRtl ? 'فشل الرفع' : 'Upload Failed');
+        setUploadErrorText(`${backendError} (${response.status})`);
+
         Swal.fire({
           icon: 'error',
-          title: isRtl ? 'خطأ في الرفع' : 'Upload Failed',
-          text: data.error || (isRtl ? 'حدث خطأ أثناء الرفع' : 'An error occurred'),
+          title: isRtl ? 'فشل الرفع (Upload Failed)' : 'Upload Failed',
+          text: backendError,
           confirmButtonColor: '#ef4444',
           background: isDark ? '#151e32' : '#fff',
           color: isDark ? '#f8fafc' : '#0f172a'
         });
+
+        return null;
       }
     } catch (error) {
       console.error('Error uploading file:', error);
+      const netError = isRtl
+        ? 'تعذر الاتصال بالخادم، تأكد من تشغيل الـ Backend وجلسة تسجيل الدخول.'
+        : 'Server connection failed.';
+
+      setUploadStatusText(isRtl ? 'فشل الرفع' : 'Upload Failed');
+      setUploadErrorText(netError);
+
       Swal.fire({
         icon: 'error',
         title: isRtl ? 'خطأ في الاتصال' : 'Connection Error',
-        text: isRtl ? 'تعذر الاتصال بالخادم، تأكد من تشغيل الـ Backend' : 'Server connection failed',
+        text: netError,
         confirmButtonColor: '#ef4444',
         background: isDark ? '#151e32' : '#fff',
         color: isDark ? '#f8fafc' : '#0f172a'
       });
+
+      return null;
+    } finally {
+      setIsUploading(false);
     }
+  };
+
+  const handleDirectUploadClick = async () => {
+    if (isUploading) return;
+
+    if (!uploadedFile) {
+      Swal.fire({
+        icon: 'warning',
+        title: isRtl ? 'تنبيه هام' : 'Warning',
+        text: isRtl ? 'يرجى اختيار ملف أولاً قبل الضغط على Upload.' : 'Please choose a file first.',
+        confirmButtonColor: '#2563eb',
+        background: isDark ? '#151e32' : '#fff',
+        color: isDark ? '#f8fafc' : '#0f172a'
+      });
+      return;
+    }
+
+    if (!selectedProgramId.trim()) {
+      const msg = isRtl
+        ? 'يرجى تحديد معرف البرنامج الأكاديمي (programId) المسموح لك.'
+        : 'Please select or enter a valid programId.';
+      setUploadErrorText(msg);
+      Swal.fire({
+        icon: 'warning',
+        title: isRtl ? 'البرنامج الأكاديمي مطلوب' : 'Program Required',
+        text: msg,
+        confirmButtonColor: '#2563eb',
+        background: isDark ? '#151e32' : '#fff',
+        color: isDark ? '#f8fafc' : '#0f172a'
+      });
+      return;
+    }
+
+    await uploadToBackend(uploadedFile, selectedProgramId);
+  };
+
+  const handleProcess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isUploading || isProcessing) return;
+
+    if (!uploadedFile) {
+      Swal.fire({
+        icon: 'warning',
+        title: isRtl ? 'تنبيه هام' : 'Warning',
+        text: isRtl ? 'يرجى إرفاق ملف أولاً لبدء المعالجة والأرشفة!' : 'Please attach a file first!',
+        confirmButtonText: 'حسناً',
+        confirmButtonColor: '#2563eb',
+        background: isDark ? '#151e32' : '#fff',
+        color: isDark ? '#f8fafc' : '#0f172a'
+      });
+      return;
+    }
+
+    if (!selectedProgramId.trim()) {
+      const msg = isRtl
+        ? 'يرجى اختيار أو إدخال (programId) للبرنامج الأكاديمي قبل الرفع.'
+        : 'Please select or enter programId before uploading.';
+      setUploadErrorText(msg);
+      Swal.fire({
+        icon: 'warning',
+        title: isRtl ? 'البرنامج الأكاديمي مطلوب' : 'Program Required',
+        text: msg,
+        confirmButtonColor: '#2563eb',
+        background: isDark ? '#151e32' : '#fff',
+        color: isDark ? '#f8fafc' : '#0f172a'
+      });
+      return;
+    }
+
+    let docIdToUse = uploadedDocId;
+    if (!docIdToUse) {
+      const raisedId = await uploadToBackend(uploadedFile, selectedProgramId);
+      if (!raisedId && uploadErrorText) {
+        return;
+      }
+      if (raisedId) {
+        docIdToUse = raisedId;
+      }
+    }
+
+    savePendingOcrDoc(uploadedFile, docIdToUse || undefined);
+    setIsProcessing(true);
+    setTimeout(() => {
+      setIsProcessing(false);
+      setShowResults(true);
+    }, 1000);
+  };
+
+  const handleCancel = () => {
+    setShowResults(false);
   };
 
   const ocrReviewHref = uploadedDocId
@@ -167,6 +330,8 @@ export default function CleanUploadKasitArchivePage() {
   const documentPreviewHref = uploadedDocId
     ? `/document?docId=${encodeURIComponent(uploadedDocId)}`
     : '/document';
+
+  const isSubmitDisabled = isUploading || isProcessing;
 
   return (
     <div style={{
@@ -218,6 +383,7 @@ export default function CleanUploadKasitArchivePage() {
 
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
           <button
+            type="button"
             onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}
             style={{
               padding: '7px 14px', borderRadius: '8px',
@@ -230,6 +396,7 @@ export default function CleanUploadKasitArchivePage() {
           </button>
 
           <button
+            type="button"
             onClick={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
             style={{
               padding: '7px 14px', borderRadius: '8px',
@@ -361,12 +528,29 @@ export default function CleanUploadKasitArchivePage() {
               </div>
             </div>
 
-            <button type="submit" disabled={isProcessing} style={{
-              width: '100%', padding: '12px', borderRadius: '8px', backgroundColor: styleConfig.primaryBlue, color: '#fff',
-              fontSize: '13px', fontWeight: '800', border: 'none', cursor: 'pointer', marginTop: '8px',
-              boxShadow: '0 4px 14px rgba(37, 99, 235, 0.25)', transition: 'all 0.2s ease'
-            }}>
-              {isProcessing ? (isRtl ? 'جاري معالجة المستند بواسطة الـ AI...' : 'Processing Document...') : (isRtl ? 'بدء المعالجة والأرشفة ←' : 'Start Processing →')}
+            <button
+              type="submit"
+              disabled={isSubmitDisabled}
+              style={{
+                width: '100%',
+                padding: '12px',
+                borderRadius: '8px',
+                backgroundColor: isSubmitDisabled ? '#94a3b8' : styleConfig.primaryBlue,
+                color: '#fff',
+                fontSize: '13px',
+                fontWeight: '800',
+                border: 'none',
+                cursor: isSubmitDisabled ? 'not-allowed' : 'pointer',
+                marginTop: '8px',
+                boxShadow: '0 4px 14px rgba(37, 99, 235, 0.25)',
+                transition: 'all 0.2s ease'
+              }}
+            >
+              {isUploading
+                ? (isRtl ? 'جاري الرفع... (Uploading...)' : 'Uploading...')
+                : isProcessing
+                ? (isRtl ? 'جاري معالجة المستند بواسطة الـ AI...' : 'Processing Document...')
+                : (isRtl ? 'بدء المعالجة والأرشفة ←' : 'Start Processing →')}
             </button>
           </div>
 
@@ -379,8 +563,53 @@ export default function CleanUploadKasitArchivePage() {
             display: 'flex', flexDirection: 'column', gap: '16px'
           }}>
             <h3 style={{ fontSize: '15px', fontWeight: '800', color: styleConfig.textPrimary, margin: 0, borderBottom: styleConfig.cardBorder, paddingBottom: '12px' }}>
-              {isRtl ? 'تصنيف الاعتماد ومحاضر الاجتماعات' : 'Accreditation Classification & File Upload'}
+              {isRtl ? 'تصنيف الاعتماد والبرنامج الأكاديمي والملف' : 'Accreditation, Academic Program & File Upload'}
             </h3>
+
+            {/* اختيار أو إدخال programId */}
+            <div>
+              <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: styleConfig.textSecondary, marginBottom: '4px' }}>
+                {isRtl ? 'البرنامج الأكاديمي المسموح (programId - UUID)' : 'Authorized Academic Program (programId - UUID)'}
+              </label>
+
+              {programs.some((p) => Boolean(p.id)) ? (
+                <select
+                  value={selectedProgramId}
+                  onChange={(e) => {
+                    setSelectedProgramId(e.target.value);
+                    setUploadErrorText('');
+                  }}
+                  style={{
+                    width: '100%', padding: '9px 12px', borderRadius: '8px', backgroundColor: styleConfig.inputBg,
+                    border: `1px solid ${styleConfig.inputBorder}`, color: styleConfig.textPrimary, fontSize: '12px', outline: 'none', fontWeight: '600'
+                  }}
+                >
+                  {programs.map((prog, idx) => (
+                    <option key={`${prog.id || 'opt'}-${idx}`} value={prog.id}>
+                      {isRtl ? prog.nameAr : prog.nameEn}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={selectedProgramId}
+                  onChange={(e) => {
+                    setSelectedProgramId(e.target.value);
+                    setUploadErrorText('');
+                  }}
+                  placeholder={
+                    isRtl
+                      ? 'أدخل UUID البرنامج الأكاديمي (مثلاً: 11111111-1111-1111-1111-111111111111)'
+                      : 'Enter academic program UUID'
+                  }
+                  style={{
+                    width: '100%', padding: '9px 12px', borderRadius: '8px', backgroundColor: styleConfig.inputBg,
+                    border: `1px solid ${styleConfig.inputBorder}`, color: styleConfig.textPrimary, fontSize: '12px', outline: 'none', fontWeight: '600'
+                  }}
+                />
+              )}
+            </div>
 
             <div>
               <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: styleConfig.textSecondary, marginBottom: '4px' }}>
@@ -432,38 +661,84 @@ export default function CleanUploadKasitArchivePage() {
                 display: 'block',
                 border: uploadedFile ? '2px dashed #10b981' : `2px dashed ${styleConfig.primaryBlue}`,
                 borderRadius: '12px',
-                padding: '24px 16px',
+                padding: '18px 16px',
                 textAlign: 'center',
                 backgroundColor: uploadedFile
                   ? (isDark ? 'rgba(16, 185, 129, 0.08)' : '#f0fdf4')
                   : (isDark ? 'rgba(37, 99, 235, 0.05)' : '#eff6ff'),
-                cursor: 'pointer',
+                cursor: isUploading ? 'not-allowed' : 'pointer',
                 transition: 'all 0.2s ease'
               }}>
                 <input
                   type="file"
+                  disabled={isUploading}
                   accept=".pdf,.doc,.docx"
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     const selectedFile = e.target.files?.[0];
                     if (selectedFile) {
                       setUploadedFile(selectedFile);
+                      setUploadedDocId('');
+                      setUploadErrorText('');
+                      setUploadStatusText('');
                       savePendingOcrDoc(selectedFile);
-                      handleUpload(selectedFile);
                     }
                   }}
                 />
                 <div style={{ fontSize: '13px', fontWeight: '800', color: uploadedFile ? '#10b981' : styleConfig.primaryBlue, marginBottom: '4px' }}>
                   {uploadedFile
-                    ? `✓ تم إرفاق الملف: ${uploadedFile.name}`
-                    : (isRtl ? 'اسحب ملف الـ PDF هنا أو انقر للاختيار' : 'Drag & Drop PDF file here or click to browse')}
+                    ? `✓ ${uploadedFile.name}`
+                    : (isRtl ? 'اسحب ملف المستند هنا أو انقر للاختيار' : 'Drag & Drop file here or click to browse')}
                 </div>
                 <div style={{ fontSize: '11px', color: styleConfig.textSecondary, fontWeight: '600' }}>
                   {uploadedFile
-                    ? (isRtl ? 'الملف جاهز الآن للمعالجة والأرشفة' : 'File ready for processing')
+                    ? `${isRtl ? 'الحجم' : 'Size'}: ${formatFileSize(uploadedFile.size)} • ${isRtl ? 'النوع' : 'Type'}: ${uploadedFile.type || 'unknown'}`
                     : (isRtl ? 'يدعم ملفات الخطط، التعديلات، ومحاضر الاجتماعات الرسمية' : 'Supports official plans, updates, and meeting minutes')}
                 </div>
               </label>
+
+              {/* زر رفع مباشر مع منع الضغط المتكرر */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={isUploading || !uploadedFile}
+                  onClick={handleDirectUploadClick}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: '8px',
+                    backgroundColor: (isUploading || !uploadedFile) ? '#94a3b8' : '#059669',
+                    color: '#fff',
+                    fontSize: '12px',
+                    fontWeight: '800',
+                    border: 'none',
+                    cursor: (isUploading || !uploadedFile) ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {isUploading
+                    ? (isRtl ? 'Uploading...' : 'Uploading...')
+                    : (isRtl ? 'رفع الملف الآن (Upload)' : 'Upload File')}
+                </button>
+
+                {uploadStatusText && (
+                  <span style={{ fontSize: '11.5px', fontWeight: '700', color: '#10b981' }}>
+                    {uploadStatusText}
+                  </span>
+                )}
+              </div>
+
+              {uploadErrorText && (
+                <div style={{
+                  marginTop: '8px',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                  color: '#ef4444',
+                  fontSize: '11.5px',
+                  fontWeight: '700'
+                }}>
+                  {uploadErrorText}
+                </div>
+              )}
             </div>
 
           </div>
