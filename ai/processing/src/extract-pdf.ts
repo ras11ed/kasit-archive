@@ -1,0 +1,327 @@
+import { getDocument, version } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { fileURLToPath } from "node:url";
+
+interface PositionedPdfText {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface PageResult {
+  documentId: string;
+  pageNumber: number;
+  extractionMethod: "native_pdf";
+  text: string;
+  positionedText: PositionedPdfText[];
+  reviewStatus: "pending_review";
+  flags: ("no_text_extracted" | "extraction_failed")[];
+  error: "PAGE_EXTRACTION_FAILED" | null;
+}
+
+// This is a local prototype format, not the shared database/API contract.
+export async function extractPdf(data: Uint8Array, documentId: string) {
+  if (!documentId.trim()) throw new Error("documentId must not be empty.");
+  const task = getDocument({
+    data,
+    useSystemFonts: true,
+    verbosity: 0,
+    standardFontDataUrl: fileURLToPath(
+      new URL("../node_modules/pdfjs-dist/standard_fonts/", import.meta.url)
+    ).replaceAll("\\", "/"),
+  });
+
+  try {
+    const pdf = await task.promise;
+    const pages: PageResult[] = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const result: PageResult = {
+        documentId, pageNumber, extractionMethod: "native_pdf", text: "",
+        reviewStatus: "pending_review", flags: [], error: null,
+        positionedText: [],
+      };
+      try {
+        const page = await pdf.getPage(pageNumber);
+        try {
+          const content = await page.getTextContent();
+          result.positionedText = content.items.flatMap((item) => {
+            if (!("str" in item) || !item.str.trim()) return [];
+
+            const x: unknown = item.transform[4];
+            const y: unknown = item.transform[5];
+
+            if (
+              typeof x !== "number" || !Number.isFinite(x) ||
+              typeof y !== "number" || !Number.isFinite(y)
+            ) {
+              return [];
+            }
+
+            return [{
+              text: item.str,
+              x,
+              y,
+              width: item.width,
+              height: item.height,
+            }];
+          });
+          result.text = content.items.map((item) =>
+            "str" in item ? item.str + (item.hasEOL ? "\n" : " ") : ""
+          ).join("").trim();
+          if (!result.text) result.flags.push("no_text_extracted");
+        } finally {
+          page.cleanup();
+        }
+      } catch {
+        result.flags.push("extraction_failed");
+        result.error = "PAGE_EXTRACTION_FAILED";
+      }
+      pages.push(result);
+    }
+    return { schemaVersion: 1, documentId, parser: { name: "pdfjs-dist", version }, pageCount: pdf.numPages, pages };
+  } finally {
+    await task.destroy();
+  }
+}
+export function groupPdfTextRows(items: readonly PositionedPdfText[]) {
+  const rows: { y: number; items: PositionedPdfText[] }[] = [];
+  const ordered = [...items].sort((a, b) => b.y - a.y);
+
+  for (const item of ordered) {
+    const current = rows.at(-1);
+
+    if (current && Math.abs(current.y - item.y) <= 2) {
+      current.items.push(item);
+    } else {
+      rows.push({ y: item.y, items: [item] });
+    }
+  }
+
+  for (const row of rows) {
+    row.items.sort((a, b) => a.x - b.x);
+  }
+
+  return rows;
+}
+export function alignPdfTableRow(
+  headers: readonly PositionedPdfText[],
+  items: readonly PositionedPdfText[],
+) {
+  const cells = headers.map(header => ({
+    header,
+    parts: [] as PositionedPdfText[],
+  }));
+  const unassigned: PositionedPdfText[] = [];
+
+  for (const item of items) {
+    const matches = cells.filter(({ header }) =>
+      item.x < header.x + header.width && header.x < item.x + item.width
+    );
+
+    if (matches.length === 1) {
+      matches[0]!.parts.push(item);
+    } else {
+      unassigned.push(item);
+    }
+  }
+
+  return { cells, unassigned };
+}
+export function suggestPdfColumnGroups(
+  headers: readonly PositionedPdfText[],
+  parents: readonly PositionedPdfText[],
+  firstLabel: string,
+) {
+  const label = (text: string) => text.normalize("NFKC").trim().replace(/\s+/gu, " ");
+  const result = headers.map(header => ({ header, parent: null as PositionedPdfText | null }));
+  const first = label(firstLabel);
+  const starts = headers.flatMap((h, i) => label(h.text) === first ? [i] : []);
+  if (starts.length < 2) return result;
+
+  for (const [k, start] of starts.entries()) {
+    const group = [];
+    const seen = new Set<string>();
+    for (const cell of result.slice(start, starts[k + 1])) {
+      const name = label(cell.header.text);
+      if (seen.has(name)) break;
+      seen.add(name);
+      group.push(cell);
+    }
+
+    const left = Math.min(...group.map(c => c.header.x));
+    const right = Math.max(...group.map(c => c.header.x + c.header.width));
+    const matches = parents.filter(p => {
+      const center = p.x + p.width / 2;
+      return center >= left && center <= right;
+    });
+
+    if (matches.length === 1) {
+      for (const cell of group) cell.parent = matches[0]!;
+    }
+  }
+  return result;
+}
+export function mapPdfTableBody(
+  rows: ReturnType<typeof groupPdfTextRows>,
+  columns: ReturnType<typeof suggestPdfColumnGroups>,
+) {
+  const headers = columns.map(column => column.header);
+  if (!headers.length) throw new Error("Table headers are required.");
+
+  const left = Math.min(...headers.map(h => h.x));
+  const right = Math.max(...headers.map(h => h.x + h.width));
+  let headingY: number | null = null;
+  let labelPair: { detail: PositionedPdfText; group: PositionedPdfText } | null = null;
+  return rows.map(row => {
+    const { cells, unassigned } = alignPdfTableRow(headers, row.items);
+    const labels: PositionedPdfText[] = [];
+    const unresolved: PositionedPdfText[] = [];
+
+    for (const item of unassigned) {
+      if (item.x + item.width <= left || item.x >= right) labels.push(item);
+      else unresolved.push(item);
+    }
+
+    const values = cells.map(cell => cell.parts);
+    if (values.every(parts => parts.length === 0)) {
+      headingY = labels.length === 1 && !unresolved.length ? row.y : null;
+    }
+
+    let inheritedLabel: PositionedPdfText | null = null;
+    const [a, b] = labels;
+
+    if (unresolved.length || !values.some(parts => parts.length)) {
+      labelPair = null;
+    } else if (labels.length === 2 && a.x + a.width <= b.x) {
+      if (a.x >= right) labelPair = { detail: a, group: b };
+      else if (b.x + b.width <= left) labelPair = { detail: b, group: a };
+      else labelPair = null;
+    } else if (labels.length === 1 && labelPair) {
+      const overlaps = (other: PositionedPdfText) =>
+        a.x < other.x + other.width && other.x < a.x + a.width;
+
+      if (overlaps(labelPair.detail) && !overlaps(labelPair.group)) {
+        inheritedLabel = labelPair.group;
+      } else {
+        labelPair = null;
+      }
+    } else {
+      labelPair = null;
+    }
+
+    return { y: row.y, headingY, labels, inheritedLabel, values, unresolved };
+  });
+}
+export function findPdfTableRanges(rows: ReturnType<typeof groupPdfTextRows>) {
+  const ranges: { headerRow: number; lastRow: number }[] = [];
+  const number = /^[+−-]?\p{Nd}+(?:[.,٬٫]\p{Nd}+)*[%٪]?$/u;
+
+  for (let i = 0; i < rows.length - 1; i++) {
+    const headers = rows[i].items;
+    if (headers.length < 2 || headers.every(h => number.test(h.text.trim()))) continue;
+
+    const left = Math.min(...headers.map(h => h.x));
+    const right = Math.max(...headers.map(h => h.x + h.width));
+    let end = i;
+    let dataRows = 0;
+
+    for (let j = i + 1; j < rows.length; j++) {
+      const row = rows[j];
+      const previous = rows[j - 1];
+      const height = Math.max(...previous.items.map(item => item.height));
+      if (previous.y - row.y > 3 * height) break;
+
+      const { cells } = alignPdfTableRow(headers, row.items);
+      const hits = cells.filter(cell =>
+        cell.parts.length === 1 && number.test(cell.parts[0].text.trim())
+      );
+
+      if (hits.length >= 2) {
+        end = j;
+        dataRows++;
+      } else {
+        // Allow one section heading between data rows.
+        const [item] = row.items;
+        if (j !== end + 1 || row.items.length !== 1 ||
+            !(item.x + item.width <= left || item.x >= right)) break;
+      }
+    }
+
+    if (dataRows >= 2) {
+      ranges.push({ headerRow: i + 1, lastRow: end + 1 });
+      i = end;
+    }
+  }
+  return ranges;
+}
+
+function findExtraColumnBands(
+  rows: ReturnType<typeof mapPdfTableBody>,
+  headers: readonly PositionedPdfText[],
+) {
+  const pieces = rows
+    .filter(row => row.values.some(parts => parts.length > 0))
+    .flatMap(row => [...row.labels, ...row.unresolved])
+    .filter(piece => piece.width > 0 && headers.every(header =>
+      piece.x + piece.width <= header.x ||
+      header.x + header.width <= piece.x
+    ))
+    .sort((a, b) => a.x - b.x);
+
+  const bands: { x: number; end: number }[] = [];
+  for (const piece of pieces) {
+    const end = piece.x + piece.width;
+    const last = bands.at(-1);
+
+    if (last && piece.x < last.end) {
+      last.end = Math.max(last.end, end);
+    } else {
+      bands.push({ x: piece.x, end });
+    }
+  }
+  return bands;
+}
+export function buildNativeTableDraft(
+  rows: ReturnType<typeof groupPdfTextRows>,
+  range: { headerRow: number; lastRow: number },
+  previousEnd = 0,
+) {
+  const i = range.headerRow - 1;
+  const headers = rows[i].items;
+  const left = Math.min(...headers.map(h => h.x));
+  const right = Math.max(...headers.map(h => h.x + h.width));
+  const height = Math.max(...headers.map(h => h.height));
+
+  let parents: PositionedPdfText[] = [];
+  for (let j = i - 1; j >= previousEnd && rows[j].y - rows[i].y <= 3 * height; j--) {
+    const inside = rows[j].items.filter(h => h.x >= left && h.x + h.width <= right);
+    if (!inside.length) continue;
+    if (inside.length >= 2) parents = inside;
+    break;
+  }
+
+  const options: Array<ReturnType<typeof suggestPdfColumnGroups>> = [];
+  if (parents.length) {
+    for (const reverse of [false, true]) {
+      const order = reverse ? [...headers].reverse() : headers;
+      const group = suggestPdfColumnGroups(order, parents, order[0].text);
+      const used = new Set(group.flatMap(c => c.parent ? [c.parent] : []));
+      if (used.size === parents.length) options.push(reverse ? group.reverse() : group);
+    }
+  }
+
+  const columns = headers.map((header, index) => {
+    const parent = options[0]?.[index].parent ?? null;
+    return { header, parent: options.every(g => g[index].parent === parent) ? parent : null };
+  });
+
+  const body = mapPdfTableBody(rows.slice(range.headerRow, range.lastRow), columns);
+  const extraColumns = findExtraColumnBands(body, headers);
+
+  return {
+    ...range,
+    columns,
+    extraColumns,
+    rows: body,
+  };
+}

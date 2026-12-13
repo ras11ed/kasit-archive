@@ -1,0 +1,54 @@
+{
+  "name": "processing",
+  "version": "1.0.0",
+  "description": "KASIT Archive document extraction, review and approved text handoff",
+  "private": true,
+  "scripts": {
+    "extract": "tsx index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "process": "node --env-file=../../.env --import tsx src/process-file-cli.ts",
+    "accept": "node --env-file=../../.env --import tsx src/accept-document-cli.ts",
+    "export:index": "node --import tsx src/export-index-document-cli.ts",
+    "check": "npm run typecheck && npm test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@mistralai/mistralai": "^2.7.0",
+    "@napi-rs/canvas": "^1.0.11",
+    "cheerio": "^1.2.0",
+    "csv-parse": "7.0.3",
+    "exceljs": "^4.4.0",
+    "file-type": "^22.2.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.0",
+    "marked": "^18.1.1",
+    "pdfjs-dist": "^6.4.299",
+    "sharp": "^0.35.5",
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "mammoth": {
+      "argparse": "2.0.1"
+    },
+    "exceljs": {
+      "uuid": "11.1.1",
+      "archiver": "7.0.1",
+      "unzipper": "0.12.3"
+    },
+    "archiver-utils": {
+      "glob": "14.0.3"
+    },
+    "readdir-glob": {
+      "minimatch": "11.0.1"
+    }
+  }
+}

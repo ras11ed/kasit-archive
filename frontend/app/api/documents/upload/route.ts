@@ -1,0 +1,243 @@
+
+import { NextResponse } from "next/server";
+import {
+  PutObjectCommand,
+  DeleteObjectCommand,
+} from "@aws-sdk/client-s3";
+import { randomUUID } from "crypto";
+import { eq, and } from "drizzle-orm";
+
+import { requireUser } from "@/lib/auth";
+import { SUPPORTED_EXTENSIONS, startProcessing } from "@/lib/processing";
+import { db } from "@/lib/db";
+import {
+  academicPrograms,
+  userPrograms,
+  documents,
+  documentPrograms,
+} from "@/lib/db/schema";
+import { r2, R2_BUCKET_NAME } from "@/lib/storage/r2";
+
+const MAX_FILE_SIZE = 30 * 1024 * 1024;
+
+export async function POST(request: Request) {
+  let storageKey: string | null = null;
+  let documentId: string | null = null;
+
+  try {
+    // 1. Authenticate user
+    const { user, error } = await requireUser();
+    if (error) return error;
+
+    // 2. Validate request Content-Type
+    const contentType = request.headers.get("content-type");
+
+    if (!contentType?.includes("multipart/form-data")) {
+      return NextResponse.json(
+        { error: "Request must use multipart/form-data." },
+        { status: 400 }
+      );
+    }
+
+    // 3. Read form data
+    const formData = await request.formData();
+
+    const file = formData.get("file");
+    const programId = formData.get("programId");
+
+    if (!(file instanceof File)) {
+      return NextResponse.json(
+        { error: "No file was provided." },
+        { status: 400 }
+      );
+    }
+
+    if (typeof programId !== "string" || !programId.trim()) {
+      return NextResponse.json(
+        { error: "Academic program ID is required." },
+        { status: 400 }
+      );
+    }
+
+    // 4. Validate program ID format
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (!uuidRegex.test(programId)) {
+      return NextResponse.json(
+        { error: "Invalid academic program ID." },
+        { status: 400 }
+      );
+    }
+
+    // 5. Check academic program
+    const [program] = await db
+      .select({ id: academicPrograms.id })
+      .from(academicPrograms)
+      .where(
+        and(
+          eq(academicPrograms.id, programId),
+          eq(academicPrograms.isActive, true)
+        )
+      )
+      .limit(1);
+
+    if (!program) {
+      return NextResponse.json(
+        { error: "Academic program not found or inactive." },
+        { status: 404 }
+      );
+    }
+
+    // 6. Check user permission
+    if (user.globalRole !== "system_admin") {
+      const [assignment] = await db
+        .select({ id: userPrograms.id })
+        .from(userPrograms)
+        .where(
+          and(
+            eq(userPrograms.userId, user.id),
+            eq(userPrograms.programId, programId)
+          )
+        )
+        .limit(1);
+
+      if (!assignment) {
+        return NextResponse.json(
+          {
+            error:
+              "You are not authorized to upload files to this program.",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
+    // 7. Validate file
+    if (file.size === 0) {
+      return NextResponse.json(
+        { error: "The file is empty." },
+        { status: 400 }
+      );
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      return NextResponse.json(
+        { error: "File size must not exceed 30 MB." },
+        { status: 413 }
+      );
+    }
+
+    const extension = file.name.includes(".")
+      ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
+      : "";
+
+    if (!SUPPORTED_EXTENSIONS.includes(extension)) {
+      return NextResponse.json(
+        { error: `Unsupported file type. Allowed: ${SUPPORTED_EXTENSIONS.join(", ")}` },
+        { status: 415 }
+      );
+    }
+
+    // 8. Generate unique storage key
+
+    storageKey = `documents/${programId}/${randomUUID()}${extension}`;
+
+    const fileBuffer = Buffer.from(await file.arrayBuffer());
+
+    // 9. Upload file to Cloudflare R2
+    await r2.send(
+      new PutObjectCommand({
+        Bucket: R2_BUCKET_NAME,
+        Key: storageKey,
+        Body: fileBuffer,
+        ContentLength: file.size,
+        ContentType: file.type || "application/octet-stream",
+      })
+    );
+
+    // 10. Save document metadata in Neon
+    const [newDocument] = await db
+      .insert(documents)
+      .values({
+        fileName: file.name,
+        fileType: file.type || "application/octet-stream",
+        fileSize: file.size,
+        storagePath: storageKey,
+        uploadedBy: user.id,
+        status: "uploaded",
+      })
+      .returning({ id: documents.id });
+
+    if (!newDocument) {
+      throw new Error("Failed to create document record.");
+    }
+
+    documentId = newDocument.id;
+
+    // 11. Link document to academic program
+    await db.insert(documentPrograms).values({
+      documentId,
+      programId,
+    });
+
+    // 12. Start extraction in the background (failures are recorded on the document)
+    const uploadedId = documentId;
+    const storagePath = storageKey;
+    documentId = null;
+    storageKey = null;
+    await startProcessing(uploadedId, file.name, fileBuffer);
+
+    // 13. Return success
+    return NextResponse.json(
+      {
+        message: "File uploaded successfully.",
+        document: {
+          id: uploadedId,
+          fileName: file.name,
+          fileType: file.type || "application/octet-stream",
+          fileSize: file.size,
+          storagePath,
+          programId,
+        },
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error("Upload API error:", error);
+
+    // Roll back database records if necessary
+    if (documentId) {
+      try {
+        await db
+          .delete(documentPrograms)
+          .where(eq(documentPrograms.documentId, documentId));
+
+        await db
+          .delete(documents)
+          .where(eq(documents.id, documentId));
+      } catch (rollbackError) {
+        console.error("Database rollback failed:", rollbackError);
+      }
+    }
+
+    // Delete uploaded object if a later step failed
+    if (storageKey) {
+      try {
+        await r2.send(
+          new DeleteObjectCommand({
+            Bucket: R2_BUCKET_NAME,
+            Key: storageKey,
+          })
+        );
+      } catch (cleanupError) {
+        console.error("R2 cleanup failed:", cleanupError);
+      }
+    }
+
+    return NextResponse.json(
+      { error: "Failed to upload and save the document." },
+      { status: 500 }
+    );
+  }
+}
