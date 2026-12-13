@@ -1,4 +1,4 @@
-import { createGeminiSession } from './gemini-request';
+import { createMistralSession } from './mistral-request';
 import "dotenv/config";
 import type { AskInput, AskResult } from "./types";
 import { searchDocuments } from "./search-documents";
@@ -20,14 +20,14 @@ export async function ask(input: AskInput): Promise<AskResult> {
     return insufficientEvidence();
   }
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim();
+  const apiKey = process.env.MISTRAL_API_KEY?.trim();
+  const model = process.env.MISTRAL_MODEL?.trim();
 
   if (!apiKey || !model) {
-    throw new Error("إعدادات Gemini ناقصة في .env");
+    throw new Error("إعدادات Mistral ناقصة في .env");
   }
 
-  if (!/^gemini-[a-zA-Z0-9.-]+$/.test(model)) {
+  if (!/^[a-zA-Z0-9._:-]+$/.test(model)) {
     throw new Error("اسم النموذج غير صالح.");
   }
 
@@ -65,13 +65,13 @@ export async function ask(input: AskInput): Promise<AskResult> {
 في حالة insufficient_evidence اجعل references قائمة فارغة.
 `;
 
-  const requestGemini = createGeminiSession();
-  const response = await requestGemini(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+  const requestModel = createMistralSession();
+  const response = await requestModel(
+    `https://api.mistral.ai/v1/chat/completions`,
     {
       method: "POST",
       headers: {
-        "x-goog-api-key": apiKey,
+        "Authorization": "Bearer " + apiKey,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -104,7 +104,7 @@ export async function ask(input: AskInput): Promise<AskResult> {
 
   if (!response.ok) {
     throw new Error(
-      `Gemini HTTP ${response.status} — ${
+      `Mistral HTTP ${response.status} — ${
         data.error?.status ?? "UNKNOWN"
       }`
     );

@@ -1,4 +1,4 @@
-import { createGeminiSession } from './gemini-request';
+import { createMistralSession } from './mistral-request';
 import "dotenv/config";
 import type {
   AskInput,
@@ -131,14 +131,14 @@ export async function runAgent(
     };
   }
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim();
+  const apiKey = process.env.MISTRAL_API_KEY?.trim();
+  const model = process.env.MISTRAL_MODEL?.trim();
 
   if (!apiKey || !model) {
-    throw new Error("إعدادات Gemini ناقصة.");
+    throw new Error("إعدادات Mistral ناقصة.");
   }
 
-  if (!/^gemini-[a-zA-Z0-9.-]+$/.test(model)) {
+  if (!/^[a-zA-Z0-9._:-]+$/.test(model)) {
     throw new Error("اسم النموذج غير صالح.");
   }
 
@@ -167,7 +167,7 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
 لا تستخدم status="answered" لرسالة اعتذار أو عدم توفر معلومات، ولا تضع قائمة مراجع فارغة مع answered.
 عند توفر دليل كاف استخدم status="answered"، وضع استشهادًا مثل [1] لكل معلومة، واجعل references تطابق أرقام الاستشهادات المستخدمة فقط.
 `;
-  const requestGemini = createGeminiSession();
+  const requestModel = createMistralSession();
   for (let step = 0; step < 2; step++) {
     const allowedFunctions =
       step === 0
@@ -176,12 +176,12 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
           ? ["finish_answer"]
           : ["search_documents", "finish_answer"];
 
-    const response = await requestGemini(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    const response = await requestModel(
+      `https://api.mistral.ai/v1/chat/completions`,
       {
         method: "POST",
         headers: {
-          "x-goog-api-key": apiKey,
+          "Authorization": "Bearer " + apiKey,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -215,7 +215,7 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
 
     if (!response.ok) {
       throw new Error(
-        `Gemini HTTP ${response.status} — ${
+        `Mistral HTTP ${response.status} — ${
           data.error?.status ?? "UNKNOWN"
         }`
       );

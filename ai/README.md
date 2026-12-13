@@ -8,8 +8,8 @@ npm run typecheck
 npm test
 ```
 
-Create a local `ai/.env` with `DATABASE_URL`, `GEMINI_API_KEY`, and
-`GEMINI_MODEL=gemini-3.1-flash-lite`. Keep credentials in server configuration.
+Create a local `ai/.env` with `DATABASE_URL`, `MISTRAL_API_KEY`, and
+`MISTRAL_MODEL=mistral-small-latest`. Keep credentials in server configuration.
 Run scripts from `ai/` so dotenv resolves this file. The model setting is
 configurable and depends on models available to the API key.
 
@@ -33,16 +33,13 @@ Embeddings use `Xenova/multilingual-e5-small`, 384 dimensions, CPU q8,
 normalized mean pooling and query/passage prefixes. Initial model download needs
 internet access. Chunking uses 800 characters with 120-character overlap.
 Queries use cosine distance. No HNSW index is created by the setup script.
-The document agent uses up to two generation steps. Each HTTP attempt has a
-15-second timeout. Before the first successful response, it can try up to three
-models on temporary server failures, retired models or connection failures.
-Set `GEMINI_FALLBACK_MODELS` to a comma-separated list of compatible Gemini models
-available to the project's API key. Defaults are `gemini-flash-lite-latest` and
-`gemini-2.5-flash-lite`. A fallback model is retained for the rest of a document
-agent session. Tool-call signatures are never transferred between models.
-Quota and authentication failures are returned without cycling models. If all
-models fail, generation remains unavailable and the caller receives an error.
-
+The document agent uses up to two generation steps with Mistral Chat Completions.
+Each HTTP attempt has a 30-second timeout. Temporary server or transport failures
+are retried once. Billing, quota and authentication failures are returned directly.
+Set MISTRAL_API_KEY and MISTRAL_MODEL on the server. No Gemini key is required.
+Live checks with mistral-small-latest verified search tool calling, a cited answer,
+and an insufficient-evidence response. Account billing and service availability
+still determine whether live generation can run.
 ## Analytics integration
 
 The backend supplies approved `MetricRecord[]` and authenticated document scope.
@@ -65,7 +62,7 @@ const result = executeAnalyticsPlan(plan, approvedRecords, permittedIds)
 The planner selects getStatistics, compareYears, document search or clarification.
 Common unambiguous enrollment count questions that match the approved catalog
 are routed locally, including Arabic AI abbreviations and English questions.
-These questions require no Gemini call. The local router only uses supported
+These questions require no Mistral call. The local router only uses supported
 department totals and exact available periods. Other questions use the model
 planner. Database access and approved records must still be available.
 Arithmetic and source construction are deterministic. The scope is provided by
