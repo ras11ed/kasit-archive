@@ -28,7 +28,9 @@ export default function KasitArchiveAssistant({ document }: { document: { id: st
   const [messages, setMessages] = useState<Message[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => endRef.current?.scrollIntoView({ block: 'end' }), [messages, loading]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages, loading]);
 
   const send = async () => {
     const message = input.trim();
