@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useApp } from './AppShell';
+import RichContent from './RichContent';
 import { api } from './ui';
 
 interface Source {
@@ -76,7 +77,7 @@ export default function KasitArchiveAssistant({ document }: { document: { id: st
             {messages.map((m, i) => (
               <div key={i} className={m.role === 'user' ? 'flex justify-end' : ''}>
                 <div
-                  className={`max-w-[85%] whitespace-pre-wrap rounded-xl px-3 py-2 ${
+                  className={`max-w-[85%] rounded-xl px-3 py-2 ${m.role === 'user' || m.error ? 'whitespace-pre-wrap' : ''} ${
                     m.role === 'user'
                       ? 'bg-blue-600 text-white'
                       : m.error
@@ -84,7 +85,7 @@ export default function KasitArchiveAssistant({ document }: { document: { id: st
                         : 'bg-slate-100 dark:bg-slate-800'
                   }`}
                 >
-                  {m.content}
+                  {m.role === 'assistant' && !m.error ? <RichContent content={m.content} format="markdown" /> : m.content}
                   {!!m.sources?.length && (
                     <ul className="mt-2 space-y-0.5 border-t border-slate-300 pt-2 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
                       {m.sources.map((s) => (
