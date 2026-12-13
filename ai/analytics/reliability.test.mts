@@ -28,6 +28,17 @@ test('approved enrollment questions work without Gemini configuration or network
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('doctorate routing uses degree-specific records without counting all-degree totals', async () => {
+  const doctorateRows = rows.map(row => ({ ...row, id: row.id + '-phd', degree: 'doctorate', value: row.gender === 'male' ? 3 : 4 }));
+  const combined = [...rows, ...doctorateRows];
+  const plan = await planAnalytics('عدد طلاب الدكتوراه في الكليه', combined, ['allowed']);
+  assert.equal(plan.name, 'getStatistics');
+  assert.equal(plan.args.degree, 'doctorate');
+  const result = executeAnalyticsPlan(plan, combined, ['allowed'])!;
+  assert.match(result.answer, /المجموع 7/);
+  assert.ok(result.sources.every(source => JSON.parse(source.text).degree === 'doctorate'));
+});
+
 test('temporary provider errors switch models and keep the successful model for tool history', async () => {
   const calls: string[] = [];
   const session = createGeminiSession(async address => {

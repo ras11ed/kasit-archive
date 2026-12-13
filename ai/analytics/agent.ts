@@ -1,5 +1,5 @@
 import { compareYears, getStatistics, type MetricRecord } from './statistics.ts';
-import { createGeminiSession } from './gemini-request.ts';
+import { createMistralSession } from './mistral-request.ts';
 
 export interface AnalyticsAnswer {
   status: 'answered' | 'insufficient_evidence';
@@ -19,9 +19,10 @@ export function planAvailableStatistics(question: string, records: readonly Metr
   const enrollment = /طلاب|طلبه|students?|enrol+ment/.test(text);
   const count = /كم|عدد|how many|count|number|قارن|مقارن|compare/.test(text);
   if (!enrollment || !count || /نسب|اكثر|اكبر|اقل|اعلى|ترتيب|توقع|percent|highest|lowest|rank|predict|تخصص|major/.test(text)) return;
-  if (/دكتور|ماجستير|بكالور|phd|master|bachelor|السنه الاولى|السنه الثانيه|سنه اولى|سنه ثانيه/.test(text)) return;
+  if (/ماجستير|بكالور|master|bachelor|السنه الاولى|السنه الثانيه|سنه اولى|سنه ثانيه/.test(text)) return;
+  const degree = /دكتور|phd|doctoral|doctorate/.test(text) ? 'doctorate' : 'all';
   const allowed = new Set(allowedDocumentIds);
-  const available = records.filter(row => row.approved && allowed.has(row.documentId) && row.degree === 'all');
+  const available = records.filter(row => row.approved && allowed.has(row.documentId) && row.degree === degree);
   if (!available.length) return;
   const departments = [...new Set(available.map(row => row.department))];
   const matchingDepartments = departments.filter(name => text.includes(normalize(name)) || (normalize(name) === 'الذكاء الاصطناعي' && /\bai\b|artificial intelligence/.test(text)));
@@ -39,12 +40,12 @@ export function planAvailableStatistics(question: string, records: readonly Metr
     const periods = years.map(year => snapshots.filter(date => date.startsWith(year + '-')));
     if (periods.some(period => period.length !== 1)) return { name: 'clarify', args: { message: 'المقارنة تحتاج إحصائية معتمدة لكل فترة. المتوفر حاليًا: ' + snapshots.join('، ') } };
     if (exactDates.length) return;
-    return { name: 'compareYears', args: { fromSnapshot: periods[0][0], toSnapshot: periods[1][0], degree: 'all', ...(department ? { department } : {}) } };
+    return { name: 'compareYears', args: { fromSnapshot: periods[0][0], toSnapshot: periods[1][0], degree, ...(department ? { department } : {}) } };
   }
   if (years.length > 1) return;
   const periods = exactDates.length === 1 ? snapshots.filter(date => date === exactDates[0]) : years.length === 1 ? snapshots.filter(date => date.startsWith(years[0] + '-')) : snapshots;
   if (periods.length !== 1) return { name: 'clarify', args: { message: 'حددي تاريخ الإحصائية المطلوبة. التواريخ المعتمدة المتوفرة: ' + snapshots.join('، ') } };
-  return { name: 'getStatistics', args: { snapshot: periods[0], degree: 'all', ...(department ? { department } : {}) } };
+  return { name: 'getStatistics', args: { snapshot: periods[0], degree, ...(department ? { department } : {}) } };
 }
 
 const textParameter = { type: 'STRING' };
@@ -80,13 +81,13 @@ export async function planAnalytics(
   const catalog = [...new Set(records.filter(row => row.approved && allowed.has(row.documentId)).map(row => JSON.stringify({
     snapshot: row.snapshot, academicYear: row.academicYear, degree: row.degree, department: row.department,
   })))].map(row => JSON.parse(row));
-  const model = process.env.GEMINI_MODEL;
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!model || !/^gemini-[\w.-]+$/.test(model) || !apiKey) throw new Error('إعدادات Gemini ناقصة أو غير صالحة.');
-  const requestGemini = createGeminiSession();
-  const response = await requestGemini(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const model = process.env.MISTRAL_MODEL;
+  const apiKey = process.env.MISTRAL_API_KEY;
+  if (!model || !/^[\w.:-]+$/.test(model) || !apiKey) throw new Error('إعدادات Mistral ناقصة أو غير صالحة.');
+  const requestModel = createMistralSession();
+  const response = await requestModel(`https://api.mistral.ai/v1/chat/completions`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: [
         'Select exactly one tool. Do not answer with facts yourself.',
@@ -108,7 +109,7 @@ export async function planAnalytics(
     signal: AbortSignal.timeout(60000),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(`Gemini HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`Mistral HTTP ${response.status}`);
   const candidate = data.candidates?.[0];
   const calls = candidate?.content?.parts?.filter((part: { functionCall?: unknown }) => part.functionCall) ?? [];
   const call = calls[0]?.functionCall;
@@ -157,7 +158,7 @@ export function executeAnalyticsPlan(
     const lines = result.departments.map(row => `${row.department} — ذكور ${display(row.male)}، إناث ${display(row.female)}، المجموع ${display(row.total)} ${cite(row.sources)}`);
     return {
       status: 'answered',
-      answer: [`إحصائية ${result.snapshot}، الدرجة ${result.degree === 'all' ? 'جميع الدرجات' : result.degree}.`, ...lines,
+      answer: [`إحصائية ${result.snapshot}، الدرجة ${result.degree === 'all' ? 'جميع الدرجات' : result.degree === 'doctorate' ? 'الدكتوراه' : result.degree}.`, ...lines,
         `مجموع الأقسام المتوفرة ${display(result.totals.total)}، ذكور ${display(result.totals.male)}، إناث ${display(result.totals.female)}.`,
         ...(result.status === 'partial' ? ['بعض القيم غير متوفرة، لذلك الإجمالي الكامل غير مؤكد.'] : []),
       ].join('\n'), sources, steps: ['getStatistics', 'تجميع السجلات المطابقة مع مصادرها'],
