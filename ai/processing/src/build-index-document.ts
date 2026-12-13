@@ -47,7 +47,7 @@ function describeLocation(reference: ContentReference): string {
   throw new Error("Unsupported content reference.");
 }
 
-function tableToText(html: string): string {
+export function tableToData(html: string) {
   const $ = load(html, {}, false);
 
   $("script, style, template, noscript").remove();
@@ -112,9 +112,13 @@ function tableToText(html: string): string {
     };
   }
 
+  return readTable(root);
+}
+
+function tableToText(html: string): string {
   return [
     "جدول — caption عنوان الجدول، وrows صفوف الخلايا بالترتيب الأصلي:",
-    JSON.stringify(readTable(root)),
+    JSON.stringify(tableToData(html)),
   ].join("\n");
 }
 

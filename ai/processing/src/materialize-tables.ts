@@ -25,16 +25,25 @@ export function materializeTables(
       throw new Error("Table ID and content are required.");
     }
 
-    if (table.format !== "markdown") {
-      throw new Error("Only Markdown tables are supported.");
+    if (table.format !== "markdown" && table.format !== "html") {
+      throw new Error("Only Markdown and HTML tables are supported.");
+    }
+
+    if (
+      table.format === "html" &&
+      table.content.trim() &&
+      !/<table\b/i.test(table.content)
+    ) {
+      throw new Error("HTML table content must contain a table.");
     }
 
     const id = table.id;
 
     const content = table.content.trim()
-      ? table.content
+      ? table.format === "html"
+        ? `\n\n${table.content}\n\n`
+        : table.content
       : "\n\n> تعذّر استخراج محتوى هذا الجدول. يجب الرجوع إلى الأصل وإدخال محتواه أثناء المراجعة.\n\n";
-
     if (seenIds.has(id)) {
       throw new Error(`Duplicate table ID: ${id}`);
     }

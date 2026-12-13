@@ -135,19 +135,19 @@ async function imagePackage(
   );
 }
 
-test("automatically accepts and exports whole sections without local chunking", async context => {
+test("reviewed image exports whole sections without local chunking", async context => {
   const output = await imagePackage(context);
 
-  assert.ok(output.accepted);
-  assert.ok(output.indexExport);
-  assert.equal(output.indexExport.input.sections.length, 1);
-  assert.equal(output.indexExport.input.documentId, "generated-image");
-  assert.equal(output.indexExport.input.sections[0].location, "الصورة الأصلية");
-  assert.match(output.indexExport.input.sections[0].text, /نص السجل/);
-  assert.match(output.indexExport.input.sections[0].text, /أحمد/);
+  assert.equal(output.accepted, null);
+  const accepted = await completeStoredReview(output.saved.outputDirectory, { reviewerName: "Fixture reviewer" });
+  assert.equal(accepted.indexExport.input.sections.length, 1);
+  assert.equal(accepted.indexExport.input.documentId, "generated-image");
+  assert.equal(accepted.indexExport.input.sections[0].location, "الصورة الأصلية");
+  assert.match(accepted.indexExport.input.sections[0].text, /نص السجل/);
+  assert.match(accepted.indexExport.input.sections[0].text, /أحمد/);
   assert.deepEqual(
-    JSON.parse(await readFile(output.indexExport.outputPath, "utf8")),
-    output.indexExport.input,
+    JSON.parse(await readFile(accepted.indexExport.outputPath, "utf8")),
+    accepted.indexExport.input,
   );
   assert.equal(
     (await readdir(output.saved.outputDirectory))
@@ -199,7 +199,7 @@ test("human review exports corrected sections and their approval record", async 
 
 test("rejects an original changed after acceptance", async context => {
   const output = await imagePackage(context);
-  assert.ok(output.accepted);
+  const accepted = await completeStoredReview(output.saved.outputDirectory, { reviewerName: "Fixture reviewer" });
 
   await writeFile(
     output.saved.originalPath,
@@ -207,30 +207,30 @@ test("rejects an original changed after acceptance", async context => {
   );
 
   await assert.rejects(
-    exportIndexDocument(output.accepted.acceptedPath),
+    exportIndexDocument(accepted.acceptedPath),
     /Stored original changed/,
   );
 });
 
 test("rejects accepted content changed after approval", async context => {
   const output = await imagePackage(context);
-  assert.ok(output.accepted);
+  const result = await completeStoredReview(output.saved.outputDirectory, { reviewerName: "Fixture reviewer" });
 
   const accepted = JSON.parse(await readFile(
-    output.accepted.acceptedPath,
+    result.acceptedPath,
     "utf8",
   ));
 
   accepted.units[0].content += "\nChanged after approval.";
 
   await writeFile(
-    output.accepted.acceptedPath,
+    result.acceptedPath,
     JSON.stringify(accepted),
     "utf8",
   );
 
   await assert.rejects(
-    exportIndexDocument(output.accepted.acceptedPath),
+    exportIndexDocument(result.acceptedPath),
     /does not match its reviewable source/,
   );
 });

@@ -19,12 +19,26 @@ function makePage(score: number, pageNumber = 1): OcrPage {
   };
 }
 
-test("accepts confidence exactly at the threshold", () => {
+test("requires review at the confidence threshold", () => {
   const result = assessOcrDocument([makePage(0.9)], 0.9);
 
-  assert.equal(result.decision, "auto_accepted");
-  assert.equal(result.requiresHumanReview, false);
+  assert.equal(result.decision, "needs_review");
+  assert.equal(result.requiresHumanReview, true);
+  assert.ok(result.pages[0].reasons.includes("human_review_required"));
   assert.equal(result.score, 0.9);
+  assert.equal(result.confidenceLevel, "high");
+  assert.equal(result.pages[0].confidenceLevel, "high");
+});
+
+test("classifies confidence without changing the review requirement", () => {
+  for (const [score, expected] of [[0.89, "medium"], [0.7, "medium"], [0.69, "low"]] as const) {
+    const result = assessOcrDocument([makePage(score)]);
+    assert.equal(result.confidenceLevel, expected);
+    assert.equal(result.decision, "needs_review");
+  }
+  const missing = makePage(1);
+  missing.blocks = [];
+  assert.equal(assessOcrDocument([missing]).confidenceLevel, null);
 });
 
 test("a weak region requires review despite a high page average", () => {
@@ -41,7 +55,7 @@ test("a weak region requires review despite a high page average", () => {
 
   assert.equal(result.decision, "needs_review");
   assert.equal(result.score, 0.79);
-  assert.equal(result.pages[0].requiresHumanReview, false);
+  assert.equal(result.pages[0].requiresHumanReview, true);
   assert.equal(result.pages[1].requiresHumanReview, true);
 });
 
@@ -90,7 +104,7 @@ test("a table without a scored matching region requires review", () => {
   );
 });
 
-test("includes a scored table when determining document confidence", () => {
+test("a scored table without structural verification requires review", () => {
   const page = makePage(0.99);
 
   page.tables = [
@@ -112,7 +126,10 @@ test("includes a scored table when determining document confidence", () => {
   const result = assessOcrDocument([page], 0.9);
 
   assert.equal(result.score, 0.91);
-  assert.equal(result.decision, "auto_accepted");
+  assert.equal(result.decision, "needs_review");
+  assert.ok(
+    result.pages[0].reasons.includes("unverified_table_structure"),
+  );
 });
 
 
@@ -130,7 +147,7 @@ test("an unread image region blocks a confident title", () => {
 
   const result = assessOcrDocument([page], 0.9);
 
-  assert.equal(result.policyVersion, "ocr-block-min-average-v2");
+  assert.equal(result.policyVersion, "ocr-human-review-v3");
   assert.equal(result.decision, "needs_review");
   assert.equal(result.score, null);
   assert.ok(

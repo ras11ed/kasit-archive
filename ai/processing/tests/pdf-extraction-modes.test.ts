@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { processPdfDocument, type PdfOcrMode } from "../src/process-document.js";
+import { processFile } from "../src/process-file.js";
+import type { OcrProvider } from "../src/ocr-provider.js";
+
+// One selectable-text page and one image-only page; no external OCR needed.
+function mixedPdf(): Uint8Array {
+  const text = "BT /F1 16 Tf 20 200 Td (Native text 123) Tj ET";
+  const image = "q 100 0 0 100 20 20 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID FFFFFF> EI Q";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`,
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Contents 7 0 R >>",
+    `<< /Length ${Buffer.byteLength(image)} >>\nstream\n${image}\nendstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+  for (const offset of offsets.slice(1)) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(pdf));
+}
+
+const limits = { maxFileBytes: 100000, maxPages: 3 };
+const input = () => ({ documentId: "mode-fixture", fileName: "mixed.pdf", data: mixedPdf() });
+
+test("native-only never calls the provider, including on an image-only page", async () => {
+  let calls = 0;
+  const provider: OcrProvider = { name: "must-not-run", async extractPdf() {
+    calls += 1;
+    throw new Error("No external call is allowed.");
+  } };
+  const document = await processPdfDocument(input(), { limits, ocrMode: "native_only", ocrProvider: provider });
+  assert.equal(calls, 0);
+  assert.deepEqual(document.ocrPageNumbers, []);
+  assert.match(document.pages[0].markdown, /Native text 123/);
+  assert.equal(document.pages[0].nativeTextStatus, "available");
+  assert.equal(document.pages[1].nativeTextStatus, "empty");
+  assert.equal(document.pages[1].markdown, "");
+  assert.equal(document.pages[1].reviewStatus, "pending_review");
+  assert.ok(document.pages[1].reviewAssessment.reasons.includes("empty_text"));
+});
+
+test("the file-processing interface supports native-only with no provider configured", async () => {
+  const result = await processFile(input(), { ocrMode: "native_only", limits: {
+    ...limits, maxImagePixels: 100000,
+    docx: { maxImages: 5, maxTotalImageBytes: 100000 },
+    xlsx: { maxSheets: 5, maxRowsPerSheet: 100, maxColumnsPerSheet: 20, maxCells: 1000 },
+  } });
+  assert.equal(result.kind, "pdf");
+  if (result.kind !== "pdf") throw new Error("Expected PDF.");
+  assert.deepEqual(result.document.ocrPageNumbers, []);
+  assert.equal(result.document.pages.length, 2);
+});
+
+for (const mode of ["all_pages", "missing_text"] as const) {
+  test(`${mode} requests exactly the intended pages using a mock`, async () => {
+    const requested: number[][] = [];
+    const provider: OcrProvider = { name: "fixture", async extractPdf(request) {
+      requested.push([...request.pageNumbers]);
+      return { model: "local-mock", pages: request.pageNumbers.map(pageNumber => ({
+        pageNumber, markdown: `نص تجريبي ${pageNumber}`, tables: [], blocks: [],
+      })) };
+    } };
+    const document = await processPdfDocument(input(), { limits, ocrMode: mode, ocrProvider: provider });
+    assert.deepEqual(requested, [mode === "all_pages" ? [1, 2] : [2]]);
+    assert.equal(document.pages[1].extractionMethod, "ocr");
+    assert.equal(document.pages[0].extractionMethod, mode === "all_pages" ? "ocr" : "native_pdf");
+    assert.ok(document.pages.every(page => page.reviewStatus === "pending_review"));
+  });
+}
+
+test("OCR mode without a provider fails clearly instead of returning native results", async () => {
+  await assert.rejects(processPdfDocument(input(), { limits, ocrMode: "all_pages" }), /OCR provider is required/);
+});
+
+test("an unknown mode is rejected before any provider call", async () => {
+  let calls = 0;
+  await assert.rejects(processPdfDocument(input(), {
+    limits, ocrMode: "unknown" as PdfOcrMode,
+    ocrProvider: { name: "fixture", async extractPdf() { calls++; throw new Error("Unexpected call"); } },
+  }), /Invalid OCR mode/);
+  assert.equal(calls, 0);
+});

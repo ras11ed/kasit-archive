@@ -23,7 +23,7 @@ function rootNodes($: CheerioAPI) {
 
 type HtmlNode = ReturnType<typeof rootNodes>[number];
 
-const sheetSchema = z.object({
+export const sheetSchema = z.object({
   sheetNumber: z.number().int().positive(),
   sheetName: z.string(),
   rows: z.array(

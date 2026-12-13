@@ -3,7 +3,7 @@ import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  acceptDocument,
+  rebuildAcceptedDocumentForVerification,
   type UnitReview,
 } from "./accept-document.js";
 import { parseAcceptedDocument } from "./accepted-document-schema.js";
@@ -106,7 +106,10 @@ export async function loadAcceptedDocumentWithBytes(
     });
   }
 
-  const rebuilt = acceptDocument(baseline, reviews);
+  // Verify the recorded approval without applying a newer structural policy
+  // retrospectively to previously accepted documents. New approvals use
+  // acceptDocument(), which always validates the current table structure.
+  const rebuilt = rebuildAcceptedDocumentForVerification(baseline, reviews);
 
   if (
     rebuilt.documentId !== document.documentId ||

@@ -22,3 +22,27 @@ __pycache__/
 *.bmp
 *.doc
 *.xls
+
+# Local exploratory entry points, preserved on disk but not shipped.
+# Production entry points are package.json scripts and src/*-cli.ts.
+/approve-page.ts
+/check-chunks.ts
+/chunk-reviewed-page.ts
+/compare-preprocessing.ts
+/import-mistral-export.ts
+/mistral-ocr.ts
+/ocr-tiles.py
+/prepare-page.py
+/render-pdf.ts
+/resize-test.ts
+/split-page.py
+/test-ocr.ts
+/test-paddle-batch.py
+/test-paddle.py
+/test-render.py
+# Unused local Tesseract helper and empty placeholder.
+/src/ocr-image.ts
+/src/read-stored-file.ts
+# The separate local test harness is not a production dependency.
+/kasit-local-preview.mjs
+/kasit-preview-*.mjs

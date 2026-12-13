@@ -2,16 +2,16 @@
 
 Document extraction, quality assessment, review, acceptance and approved-text handoff to RAG.
 
-The current integration sends complete approved sections to Sara. Sara owns
-chunking, embedding generation and indexing. Her selected model is
-Xenova/multilingual-e5-small with 384-dimensional vectors in Neon VECTOR(384).
-The processing code does not load this embedding model or configure vector dimensions.
+This package extracts documents, saves review drafts and prepares complete
+approved sections with source references for Sara's RAG integration. Chunking,
+embedding generation and indexing are outside this package. It does not choose
+or configure an embedding model, vector dimensions or vector storage.
 
-Planned document-content analytics and business KPI calculations are owned by
-Sara's component. This package supplies accepted text and source locations; it
-does not implement those analytics. The current handoff stays unchanged.
-Additional operational measurements, such as OCR duration or API consumption,
-require a separately agreed telemetry contract with the backend.
+Optional table-fact utilities require caller-reviewed header, column, row and
+numeric-format mappings. They do not infer business meanings or change the RAG
+handoff, which supplies accepted text and source locations. Integrating these
+utilities or adding operational telemetry requires a separate agreement with
+the receiving component.
 
 ## Setup
 
@@ -35,7 +35,7 @@ The file type is detected from its contents.
 
 Supported processing paths:
 
-- PDF: extract available text locally; request OCR for pages without text.
+- PDF: select native-only extraction, OCR for every page, or legacy automatic OCR.
 - Images: use Mistral OCR.
 - DOCX: extract body, referenced headers, footers and tables locally; OCR embedded images and retain their source references.
 - XLSX: extract worksheet cells, addresses, merges and formula metadata locally.
@@ -47,19 +47,39 @@ To request OCR for every PDF page:
 npm.cmd run process -- "C:\path\document.pdf" unique-document-id all_pages
 ```
 
+PDF extraction modes:
+
+- `native_only` (**Without OCR**): extract selectable PDF text locally. Never
+  call the OCR provider or fall back to OCR, including on scanned pages. This
+  is the CLI default. Pages without usable native text remain empty and pending
+  review; `nativeTextStatus` distinguishes `available`, `empty`, and `failed`.
+  Empty native text can mean a scan, a blank page, or unreadable extraction.
+- `all_pages` (**With OCR**): call the existing OCR provider for every page,
+  including pages with selectable text. A missing provider is an error.
+- `missing_text`: legacy automatic mode, retained for existing integrations.
+  It can make external requests for pages without native text. The optional
+  `processFile()` mode still defaults to this legacy behavior for compatibility;
+  callers needing no external requests must explicitly pass `native_only`.
+
+These options control PDF extraction. Other file types keep their existing
+processing paths. Both PDF modes use the same review, acceptance and index-export
+interfaces; the `IndexDocumentInput` contract is unchanged.
+
 OCR requests use the configured Mistral account and may incur charges.
 DOCX without embedded images, XLSX and text-only PDF extraction do not require an API key. DOCX embedded images require an OCR provider.
 
 ## Review policy
 
-The default threshold is 0.9.
+New PDF, image and embedded-image OCR results use `ocr-human-review-v3`.
+Every newly processed unit requires human review before acceptance and export.
+The default diagnostic confidence threshold is 0.9; it does not grant approval.
 
 OCR assessment uses the minimum available content-block average confidence.
 A high page average cannot override a weak content block.
-Policy ocr-block-min-average-v2 also requires review for unresolved
-image regions or OCR image placeholders. A confident title or caption
-does not prove that text inside a diagram was transcribed.
-Existing saved v1 records remain readable; they are not reassessed automatically.
+Unresolved image regions, image placeholders and table-validation issues are
+retained as review diagnostics. A confident title or caption does not prove that
+text inside a diagram was transcribed. Existing saved v1/v2 records remain
+readable under their recorded policy; they are not reassessed automatically.
 
 Mistral OCR requests include a BBOX annotation schema for visible text
 inside figures. This adds vision annotation processing and may increase
@@ -84,6 +104,93 @@ DOCX native review content is HTML text. Embedded image OCR uses Markdown and it
 XLSX review content is structured JSON; retain sheet identity and cell addresses.
 
 ## Complete human review
+
+For HTML tables in PDF/OCR review units, applications can use the repository's
+cell-review API without requiring the local test portal:
+
+```ts
+import { readReviewTables, editReviewTableCell } from "./src/review-table-cells.js";
+
+const view = readReviewTables(unit, draftContent);
+const nextDraft = editReviewTableCell(unit, draftContent, {
+  expectedDraftHash: view.draftHash,
+  tableId: view.tables[0].tableId,
+  rowNumber: 2,
+  columnNumber: 2,
+  text: "0",
+});
+```
+
+Coordinates are one-based logical grid positions. Only cells marked `isOrigin`
+can be edited; covered parts of merged cells are not separate cells. Values stay
+strings: `""` is an empty cell, `"0"` is zero, and `null` grid slots are missing
+coverage. Text is escaped before replacing only the selected cell's inner source;
+other cells, tables and source markup remain unchanged.
+
+Keep `unit` as the immutable baseline and store returned drafts separately.
+The edit function does not persist or approve anything. Save the draft to the
+unit's review file and use the normal acceptance interface after human review.
+Supply the latest draft hash for each edit; stale edits are rejected.
+
+Native-table suggestions and placement diagnostics are stored in `unit.regions`,
+outside editable content. A null target column means the target is unknown;
+do not auto-apply it. Suggested parent relationships do not replace header values.
+Unplaced original source text remains content with a separate diagnostic.
+The current export reads accepted content, not suggestion metadata.
+
+Cell-value editing rejects ambiguous/overlapping spans, nested tables and implicit
+cell boundaries. Gaps elsewhere do not disable editing a known origin cell;
+missing slots still require explicit repair and block approval. `editable=true`
+does not mean the table is complete: check `issues` separately.
+Markdown pipe tables require separate review;
+this API edits explicit HTML tables, including those embedded in Markdown.
+Applications must sanitize HTML separately for display. Native PDF table
+detection is heuristic: it does not reliably reconstruct every merged layout.
+Review the source before acceptance; editing does not establish extraction accuracy.
+
+`editReviewTableStructure(unit, draftContent, edit)` adds structural operations:
+`insert_row`, `delete_row`, `insert_column`, `delete_column`, `merge`, `split`,
+`set_header`, and `fill_cell`. Pass the current `expectedDraftHash`, `tableId`, and
+an `operation` with one-based coordinates. Structural edits can rewrite the
+selected table's markup; other tables and surrounding page text remain unchanged.
+Original file bytes, page references and the baseline remain unchanged.
+
+Insertions add explicit blanks and extend intersected merge coverage. Deletions
+remove the chosen row/column's cells; surviving merged origins retain their text.
+Merge requires explicit reviewer-chosen `text` for its rectangle and cannot cut
+through an existing merge or cross table row groups. Split keeps text only at
+the origin and creates blank cells elsewhere. Header changes are explicit.
+Column definitions (`colgroup`/`col`) require separate review before axis edits.
+
+For simpler header repair, `readReviewTables()` includes `headerReview`: identified
+leading header rows, per-column header paths and sample values from the data.
+The reviewer can arrange header labels above those fixed columns and submit
+`replace_headers` with the same `headerRowCount` and one label path per column.
+Contiguous explicitly assigned groups are merged automatically; existing
+independent equal-labelled groups retain their boundaries. Unchanged plans leave
+the source markup untouched. Header rows are patched in place: data-row source,
+table dimensions, other tables and page references do not change. Unknown header
+boundaries, header merges extending into data, or explicit `headers` references
+require separate structural review. No label names or report layouts are assumed.
+Repeated headers with missing slots still expose header repair, with a separate
+warning. Repairing headers never fills missing data cells or assumes that a table
+on another page has the same columns. Pages retain their own source references.
+Missing header slots require explicit labels or a standalone leaf header; an
+unresolved missing header cannot silently become an empty header on application.
+
+Header layout previews belong outside the saved draft until applied. Displaced
+labels must be reassigned or explicitly excluded by the reviewer; do not silently
+drop them or put the preview into accepted content. The local portal implements
+this UI separately; the reusable header operation remains in the repository.
+
+Recoverable missing slots can be filled explicitly, from left to right. Drafts
+may remain incomplete while the reviewer repairs them. New approval runs
+`validateReviewedTables()` on the corrected content: missing slots, overlaps,
+invalid spans, malformed cell boundaries and inconsistent Markdown columns block
+approval. Valid nested tables are validated separately, although the structural
+editor does not edit them. Old accepted artifacts retain their recorded approval
+semantics during integrity verification; loading them does not silently reapprove
+or migrate them. Structure validation is not transcription or numeric accuracy.
 
 Only after comparing and correcting all pending units:
 
@@ -111,19 +218,21 @@ Main files:
 - accepted-UUID.json: accepted content and approval provenance.
 - index-input-UUID.json: documentId, fileName and approved text/location sections.
 
-Automatically accepted documents proceed directly to accepted content and RAG export.
+Legacy automatically accepted documents remain readable. New processing runs
+pause for human review before accepted content and RAG export are created.
 
 PDF sections retain page numbers. Image sections refer to the original image.
-New native PDF units use plain_text, preserving literal angle brackets, asterisks
-and other text symbols without interpreting them as Markdown. OCR content still
-uses Markdown. Existing saved native PDF snapshots tagged as Markdown are not
-silently migrated; reprocess the source to obtain the new plain-text behavior.
+Native PDF pages without detected table drafts use plain_text, preserving literal
+text symbols. Pages with native table drafts use escaped HTML inside Markdown
+for review; table reconstruction is heuristic and requires comparison with the
+original. OCR content uses Markdown with materialized HTML tables. Existing saved
+snapshots are not silently migrated or rewritten.
 DOCX sections refer to the body, individual header/footer parts or embedded-image
 locations, without invented physical page numbers. XLSX/CSV sections retain sheet
 or table identity; their text includes record/row numbers and cell addresses.
 
-Sections are not split according to a character target. Sara applies the embedding
-model's token limit and chunking policy after receiving the sections.
+Sections are not split according to a character target. The downstream RAG
+integration determines its own chunking policy and model limits.
 
 For the RAG export, HTML/Markdown tables are serialized into text containing the
 table caption, ordered rows/cells, header flags, merge spans and nested tables.
@@ -157,9 +266,10 @@ processAndSaveFile(input, options, resultsRoot?) returns:
 After a pending document is reviewed, completeStoredReview(folder, approval)
 returns { accepted, acceptedPath, indexExport }. The backend must derive the
 reviewer identity from its authenticated user and explicitly approve the review.
-Pass indexExport.input to Sara's actual indexing function. Its successful result
-and database persistence must be verified before the backend marks the document
-indexed. The processing package does not call that function or update Neon.
+The backend can pass indexExport.input to Sara's RAG integration. That integration
+must confirm successful indexing before the backend marks the document indexed.
+The processing package only prepares the handoff; it does not call an indexing
+service or update a vector database.
 
 The previous automatic bundle return and fourth chunk-target argument on
 processAndSaveFile have been replaced by indexExport and the three-argument API.
@@ -181,10 +291,9 @@ the same completed review again.
 
 ## Chunking ownership
 
-This package exports complete approved sections. Chunking, overlap, embedding
-generation and indexing are handled by Sara's component. Local chunk commands,
-writers and readers have been removed from this package. Historical chunk files
-may remain in older result folders; the current handoff does not consume them.
+This package exports complete approved sections. It does not implement downstream
+chunking, overlap, embedding generation or indexing. Historical chunk files may
+remain in older result folders; the current handoff does not consume them.
 
 ## Current coverage limits
 
@@ -213,6 +322,12 @@ They do not establish OCR accuracy for real university records.
 
 Commit source files, tests, documentation, package.json and package-lock.json.
 Keep API keys, originals, generated results, node_modules and Python environments out of Git.
+
+Local exploratory scripts are explicitly excluded in this package's .gitignore
+and remain on disk. Reusable code belongs in src/ and regression tests in tests/.
+The local portal and its report-specific examples stay outside this repository.
+Optional reviewed table-fact modules are separate from the index-input contract;
+do not wire them into Sara's integration without agreeing that additional scope.
 
 ## CSV support
 
@@ -304,7 +419,7 @@ No such calibrated probability model is included in this package.
 
 ## Empty OCR table content
 
-For an OCR table with a valid ID, supported Markdown format and exactly one
+For an OCR table with a valid ID, supported Markdown or HTML format and exactly one
 matching source reference, empty or whitespace-only content is replaced with
 a visible review warning. Surrounding text and raw table data are retained.
 

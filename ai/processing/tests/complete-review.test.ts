@@ -75,13 +75,14 @@ async function samplePackage(context: TestContext, score = 0.8) {
   return { root, saved };
 }
 
-test("completes automatic acceptance without a reviewer", async context => {
+test("requires human acceptance even with high confidence", async context => {
   const { saved } = await samplePackage(context, 0.95);
-  const result = await completeStoredReview(saved.outputDirectory);
+  await assert.rejects(completeStoredReview(saved.outputDirectory), /Human approval is required/);
+  const result = await completeStoredReview(saved.outputDirectory, { reviewerName: "Fixture reviewer" });
 
   assert.equal(result.accepted.status, "accepted");
-  assert.equal(result.accepted.units[0].approval.method, "automatic");
-  assert.equal(saved.reviewRequestPath, null);
+  assert.equal(result.accepted.units[0].approval.method, "human");
+  assert.ok(saved.reviewRequestPath);
 
   const stored = JSON.parse(await readFile(result.acceptedPath, "utf8"));
   assert.equal(stored.units[0].content, "النص المستخرج");

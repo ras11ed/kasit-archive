@@ -142,7 +142,7 @@ export class MistralOcrProvider
       model: this.model,
       document,
       pages,
-      tableFormat: "markdown",
+      tableFormat: "html",
       bboxAnnotationFormat: FIGURE_ANNOTATION_FORMAT,
       includeImageBase64: false,
       includeBlocks: true,
