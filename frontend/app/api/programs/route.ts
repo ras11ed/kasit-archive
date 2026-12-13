@@ -1,41 +1,37 @@
 import { NextResponse, connection } from "next/server";
-import { and, eq, getTableColumns } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
+import { memberProgramIds } from "@/lib/access";
 import { db } from "@/lib/db";
-import { academicPrograms, userPrograms } from "@/lib/db/schema";
+import { academicPrograms, departments } from "@/lib/db/schema";
 
-// Active programs the current user may upload to.
+// Active programs the current user may upload to (all of them for administrators).
 export async function GET() {
   await connection();
 
-  let user;
+  const { user, error } = await requireUser();
+  if (error) return error;
 
-  try {
-    user = await getCurrentUser();
-  } catch (error) {
-    if (error instanceof Error && error.message === "ACCOUNT_DISABLED") {
-      return NextResponse.json({ error: "Your account is disabled." }, { status: 403 });
-    }
+  const programIds = await memberProgramIds(user);
+  if (programIds?.length === 0) return NextResponse.json({ programs: [] });
 
-    throw error;
-  }
-
-  if (!user) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  }
-
-  const columns = getTableColumns(academicPrograms);
-  const isActive = eq(academicPrograms.isActive, true);
-
-  const programs =
-    user.globalRole === "system_admin"
-      ? await db.select(columns).from(academicPrograms).where(isActive)
-      : await db
-          .select(columns)
-          .from(academicPrograms)
-          .innerJoin(userPrograms, eq(userPrograms.programId, academicPrograms.id))
-          .where(and(isActive, eq(userPrograms.userId, user.id)));
+  const programs = await db
+    .select({
+      id: academicPrograms.id,
+      name: academicPrograms.name,
+      degreeLevel: academicPrograms.degreeLevel,
+      department: departments.code,
+    })
+    .from(academicPrograms)
+    .innerJoin(departments, eq(departments.id, academicPrograms.departmentId))
+    .where(
+      and(
+        eq(academicPrograms.isActive, true),
+        programIds ? inArray(academicPrograms.id, programIds) : undefined
+      )
+    )
+    .orderBy(asc(departments.code), asc(academicPrograms.name));
 
   return NextResponse.json({ programs });
 }

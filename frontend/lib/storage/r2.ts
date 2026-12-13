@@ -14,7 +14,9 @@ export const R2_BUCKET_NAME = required("R2_BUCKET_NAME");
 
 export const r2 = new S3Client({
   region: "auto",
-  endpoint: `https://${required("R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
+  endpoint:
+    process.env.R2_ENDPOINT ||
+    `https://${required("R2_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
   credentials: {
     accessKeyId: required("R2_ACCESS_KEY_ID"),
     secretAccessKey: required("R2_SECRET_ACCESS_KEY"),

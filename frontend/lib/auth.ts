@@ -1,32 +1,39 @@
+import { NextResponse } from "next/server";
 
-import { auth0 } from "./auth0";
-import { db } from "./db";
-import { users } from "./db/schema";
-import { eq } from "drizzle-orm";
+import { syncUser } from "./sync-user";
+
+export type CurrentUser = NonNullable<Awaited<ReturnType<typeof syncUser>>>;
 
 export async function getCurrentUser() {
-  // 1. Get Auth0 session
-  const session = await auth0.getSession();
+  return syncUser();
+}
 
-  if (!session?.user?.sub) {
-    return null;
+/**
+ * For route handlers: the signed-in, active user, or an error response.
+ * Pass `admin` to require system_admin.
+ */
+export async function requireUser(
+  options: { admin?: boolean } = {}
+): Promise<{ user: CurrentUser; error?: never } | { user?: never; error: NextResponse }> {
+  let user;
+
+  try {
+    user = await syncUser();
+  } catch (error) {
+    if (error instanceof Error && error.message === "ACCOUNT_DISABLED") {
+      return { error: NextResponse.json({ error: "Your account is disabled." }, { status: 403 }) };
+    }
+
+    throw error;
   }
-
-  // 2. Find user in database using Auth0 ID
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.auth0Id, session.user.sub))
-    .limit(1);
 
   if (!user) {
-    return null;
+    return { error: NextResponse.json({ error: "Authentication required." }, { status: 401 }) };
   }
 
-  // 3. Check account status
-  if (!user.isActive) {
-    throw new Error("ACCOUNT_DISABLED");
+  if (options.admin && user.globalRole !== "system_admin") {
+    return { error: NextResponse.json({ error: "Administrator access required." }, { status: 403 }) };
   }
 
-  return user;
+  return { user };
 }
