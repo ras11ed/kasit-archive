@@ -18,6 +18,7 @@ build/
 # Uploads
 uploads/
 storage/
+!frontend/lib/storage/
 
 # IDE
 .vscode/
