@@ -9,7 +9,7 @@ interface AcademicProgram {
   nameEn: string;
 }
 
-// خيارات مؤقتة للعرض حتى يزوّدنا راشد بمسار GET للبرامج المسموحة للمستخدم
+// الخيار الافتراضي إلى أن تصل البرامج من /api/programs
 const FALLBACK_PROGRAMS: AcademicProgram[] = [
   {
     id: '',
@@ -303,12 +303,10 @@ export default function CleanUploadKasitArchivePage() {
     let docIdToUse = uploadedDocId;
     if (!docIdToUse) {
       const raisedId = await uploadToBackend(uploadedFile, selectedProgramId);
-      if (!raisedId && uploadErrorText) {
+      if (!raisedId) {
         return;
       }
-      if (raisedId) {
-        docIdToUse = raisedId;
-      }
+      docIdToUse = raisedId;
     }
 
     savePendingOcrDoc(uploadedFile, docIdToUse || undefined);
