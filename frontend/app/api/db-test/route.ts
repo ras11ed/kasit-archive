@@ -1,8 +1,11 @@
 
 import { NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
+import { connection } from "next/server";
 
 export async function GET() {
+  await connection();
+
   try {
     const databaseUrl = process.env.DATABASE_URL;
 
