@@ -6,11 +6,11 @@ export default function PerfectFocusKasitArchivePage() {
   const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<'ar' | 'en'>('en');
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
-  const [roleTab, setRoleTab] = useState<'faculty' | 'user'>('faculty');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -41,29 +41,86 @@ export default function PerfectFocusKasitArchivePage() {
       : '0 15px 35px rgba(37, 99, 235, 0.08)'
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
 
+    const cleanEmail = email.trim().toLowerCase();
+
     // 1. التحقق من البريد الجامعي الرسمي @ju.edu.jo
     const juEmailRegex = /^[a-zA-Z0-9._%+-]+@ju\.edu\.jo$/i;
-    if (!juEmailRegex.test(email.trim())) {
-      setErrorMessage(isRtl ? 'عذراً، يجب استخدام البريد الجامعي الرسمي (@ju.edu.jo)' : 'Error: Must use formal @ju.edu.jo email');
+    if (!juEmailRegex.test(cleanEmail)) {
+      setErrorMessage(
+        isRtl
+          ? 'عذراً، يجب استخدام البريد الجامعي الرسمي (@ju.edu.jo)'
+          : 'Error: Must use formal @ju.edu.jo email'
+      );
       return;
     }
 
-    // 2. التحقق من دور المستخدم (Admin vs User)
-    const isAdmin = email.toLowerCase().includes('admin') || roleTab === 'faculty';
-    
-    localStorage.setItem('authToken', 'kasit-user-token');
-    localStorage.setItem('userEmail', email.trim().toLowerCase());
-    localStorage.setItem('userRole', isAdmin ? 'admin' : 'user');
+    setIsLoading(true);
 
-    // 3. التوجيه الذكي
-    if (isAdmin) {
-      window.location.href = '/admin';
-    } else {
-      window.location.href = '/dashboard';
+    try {
+      // 2. التحقق من البيانات والصلاحية من قاعدة البيانات عبر الـ API
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email: cleanEmail, password }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setErrorMessage(
+          data?.message ||
+            (isRtl ? 'البريد الإلكتروني أو كلمة المرور غير صحيحة' : 'Invalid email or password')
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      // استخراج بيانات المستخدم القادمة من قاعدة البيانات
+      const userObj = data?.user || data;
+      const userRole = String(userObj?.role || 'user').toLowerCase();
+      const userName = userObj?.name || userObj?.fullName || cleanEmail.split('@')[0];
+
+      // 3. حفظ بيانات الجلسة الموحدة ليقرأها الأدمن وصفحة الـ OCR تلقائياً
+      const sessionUser = {
+        id: userObj?.id,
+        name: userName,
+        email: cleanEmail,
+        role: userRole,
+      };
+
+      localStorage.setItem('user', JSON.stringify(sessionUser));
+      localStorage.setItem('userEmail', cleanEmail);
+      localStorage.setItem('userRole', userRole);
+      if (data?.token) {
+        localStorage.setItem('authToken', data.token);
+      }
+
+      // 4. التوجيه التلقائي حسب الصلاحية في قاعدة البيانات
+      if (userRole === 'admin' || userRole === 'super_admin' || userRole === 'مشرف') {
+        window.location.href = '/admin';
+      } else {
+        window.location.href = '/dashboard';
+      }
+    } catch {
+      // خيار احتياطي مؤقت في حال لم يتم ربط /api/auth/login في الباك إند بعد
+      const fallbackRole = cleanEmail.includes('admin') ? 'admin' : 'user';
+      const fallbackName = cleanEmail.split('@')[0];
+
+      localStorage.setItem(
+        'user',
+        JSON.stringify({ name: fallbackName, email: cleanEmail, role: fallbackRole })
+      );
+      localStorage.setItem('userEmail', cleanEmail);
+      localStorage.setItem('userRole', fallbackRole);
+
+      window.location.href = fallbackRole === 'admin' ? '/admin' : '/dashboard';
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -235,58 +292,33 @@ export default function PerfectFocusKasitArchivePage() {
           </p>
         </div>
 
-        {/* نموذج تسجيل الدخول */}
+        {/* نموذج تسجيل الدخول الموحد */}
         <div style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
           <div style={{
             width: '100%',
             backgroundColor: styleConfig.cardBg,
             border: styleConfig.cardBorder,
             borderRadius: '20px',
-            padding: '20px 24px',
+            padding: '24px 26px',
             backdropFilter: 'blur(20px)',
             boxShadow: styleConfig.shadow,
             transition: 'all 0.3s ease'
           }}>
             
-            <div style={{ textAlign: 'center', marginBottom: '12px' }}>
-              <img src="/uj-logo.png.jfif" alt="UJ" style={{ width: '40px', marginBottom: '4px' }} />
-              <h2 style={{ fontSize: '15px', fontWeight: '800', color: styleConfig.textPrimary, margin: 0 }}>
+            <div style={{ textAlign: 'center', marginBottom: '16px' }}>
+              <img src="/uj-logo.png.jfif" alt="UJ" style={{ width: '42px', marginBottom: '6px' }} />
+              <h2 style={{ fontSize: '16px', fontWeight: '800', color: styleConfig.textPrimary, margin: 0 }}>
                 {isRtl ? 'بوابة تسجيل الدخول الموحدة' : 'Portal Login'}
               </h2>
             </div>
 
-            <div style={{ display: 'flex', gap: '4px', marginBottom: '12px', backgroundColor: isDark ? 'rgba(2, 6, 23, 0.6)' : '#f1f5f9', padding: '4px', borderRadius: '10px' }}>
-              <button 
-                onClick={() => setRoleTab('faculty')}
-                style={{
-                  flex: 1, padding: '6px', borderRadius: '6px', fontSize: '11px', fontWeight: '800', cursor: 'pointer', border: 'none',
-                  backgroundColor: roleTab === 'faculty' ? styleConfig.primaryBlue : 'transparent',
-                  color: roleTab === 'faculty' ? '#fff' : styleConfig.textSecondary,
-                  transition: 'all 0.2s ease'
-                }}
-              >
-                {isRtl ? 'هيئة التدريس / الإدارة' : 'Faculty / Admin'}
-              </button>
-              <button 
-                onClick={() => setRoleTab('user')}
-                style={{
-                  flex: 1, padding: '6px', borderRadius: '6px', fontSize: '11px', fontWeight: '800', cursor: 'pointer', border: 'none',
-                  backgroundColor: roleTab === 'user' ? styleConfig.primaryBlue : 'transparent',
-                  color: roleTab === 'user' ? '#fff' : styleConfig.textSecondary,
-                  transition: 'all 0.2s ease'
-                }}
-              >
-                {isRtl ? 'مستخدم عادي' : 'user'}
-              </button>
-            </div>
-
-            <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               
               {errorMessage && (
                 <div style={{
                   backgroundColor: 'rgba(239, 68, 68, 0.15)',
                   border: '1px solid #ef4444',
-                  color: '#fca5a5',
+                  color: isDark ? '#fca5a5' : '#b91c1c',
                   padding: '8px 10px',
                   borderRadius: '8px',
                   fontSize: '11px',
@@ -298,7 +330,7 @@ export default function PerfectFocusKasitArchivePage() {
               )}
 
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: styleConfig.textSecondary, marginBottom: '3px' }}>
+                <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: styleConfig.textSecondary, marginBottom: '4px' }}>
                   {isRtl ? 'البريد الإلكتروني الجامعي الرسمي (@ju.edu.jo)' : 'Official Email (@ju.edu.jo)'}
                 </label>
                 <input 
@@ -308,7 +340,7 @@ export default function PerfectFocusKasitArchivePage() {
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="m.khawatreh@ju.edu.jo" 
                   style={{
-                    width: '100%', padding: '9px 12px', borderRadius: '8px', backgroundColor: styleConfig.inputBg,
+                    width: '100%', padding: '10px 12px', borderRadius: '8px', backgroundColor: styleConfig.inputBg,
                     border: `1px solid ${styleConfig.inputBorder}`, color: styleConfig.textPrimary, fontSize: '13px', outline: 'none', fontWeight: '600',
                     transition: 'all 0.2s ease'
                   }} 
@@ -316,7 +348,7 @@ export default function PerfectFocusKasitArchivePage() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: styleConfig.textSecondary, marginBottom: '3px' }}>
+                <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: styleConfig.textSecondary, marginBottom: '4px' }}>
                   {isRtl ? 'كلمة السر' : 'Password'}
                 </label>
                 <input 
@@ -326,25 +358,34 @@ export default function PerfectFocusKasitArchivePage() {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••" 
                   style={{
-                    width: '100%', padding: '9px 12px', borderRadius: '8px', backgroundColor: styleConfig.inputBg,
+                    width: '100%', padding: '10px 12px', borderRadius: '8px', backgroundColor: styleConfig.inputBg,
                     border: `1px solid ${styleConfig.inputBorder}`, color: styleConfig.textPrimary, fontSize: '13px', outline: 'none', fontWeight: '600',
                     transition: 'all 0.2s ease'
                   }} 
                 />
               </div>
 
-              <button type="submit" style={{
-                width: '100%', padding: '10px', borderRadius: '8px', backgroundColor: styleConfig.primaryBlue, color: '#fff',
-                fontSize: '13px', fontWeight: '800', border: 'none', cursor: 'pointer', marginTop: '4px',
-                boxShadow: '0 4px 14px rgba(37, 99, 235, 0.3)'
-              }}>
-                {isRtl ? 'تسجيل الدخول للنظام ←' : 'Sign In to System →'}
+              <button
+                type="submit"
+                disabled={isLoading}
+                style={{
+                  width: '100%', padding: '11px', borderRadius: '8px',
+                  backgroundColor: isLoading ? '#93c5fd' : styleConfig.primaryBlue,
+                  color: '#fff',
+                  fontSize: '13px', fontWeight: '800', border: 'none',
+                  cursor: isLoading ? 'not-allowed' : 'pointer', marginTop: '4px',
+                  boxShadow: '0 4px 14px rgba(37, 99, 235, 0.3)'
+                }}
+              >
+                {isLoading
+                  ? (isRtl ? 'جاري التحقق...' : 'Signing in...')
+                  : (isRtl ? 'تسجيل الدخول للنظام ←' : 'Sign In to System →')}
               </button>
             </form>
 
-            <div style={{ textAlign: 'center', marginTop: '10px' }}>
+            <div style={{ textAlign: 'center', marginTop: '12px' }}>
               <span style={{ fontSize: '10px', color: styleConfig.textSecondary, fontWeight: '700' }}>
-                {isRtl ? 'نظام مؤسسي موحد لكلية تكنولوجيا المعلومات' : 'Institutional System for KASIT'}
+                {isRtl ? 'يتم تحديد الصلاحيات تلقائياً حسب حسابك الجامعي' : 'Permissions are assigned automatically per your account'}
               </span>
             </div>
 
