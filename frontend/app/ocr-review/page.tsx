@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import AppShell, { useApp } from '@/components/AppShell';
 import OriginalPreview from '@/components/OriginalPreview';
+import RichContent, { unitLabel, type ContentUnit } from '@/components/RichContent';
 import { api, buttonClass, Card, formatDate, Notice } from '@/components/ui';
 
 interface PendingDocument {
@@ -16,35 +17,84 @@ interface PendingDocument {
   createdAt: string;
 }
 
-interface ReviewUnit {
-  unitId: string;
-  reference: { kind: string; pageNumber?: number; sheetName?: string; partKind?: string; tableName?: string };
-  contentFormat: 'plain_text' | 'markdown' | 'html' | 'structured_cells';
+interface ReviewUnit extends ContentUnit {
   score: number | null;
   reasons: string[];
   editable: boolean;
-  content: string;
 }
 
-function unitLabel(unit: ReviewUnit, t: (ar: string, en: string) => string) {
-  const r = unit.reference;
-  switch (r.kind) {
-    case 'pdf_page':
-    case 'image':
-      return t(`صفحة ${r.pageNumber}`, `Page ${r.pageNumber}`);
-    case 'worksheet':
-      return t(`ورقة: ${r.sheetName}`, `Sheet: ${r.sheetName}`);
-    case 'csv_table':
-      return t('جدول CSV', 'CSV table');
-    case 'document_body':
-      return t('نص المستند', 'Document body');
-    case 'document_part':
-      return r.partKind === 'header' ? t('ترويسة', 'Header') : t('تذييل', 'Footer');
-    case 'embedded_image':
-      return t('صورة مضمّنة', 'Embedded image');
-    default:
-      return unit.unitId;
-  }
+function UnitReview({
+  unit,
+  value,
+  onChange,
+}: {
+  unit: ReviewUnit;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useApp();
+  const [editing, setEditing] = useState(false);
+  const edited = value !== unit.content;
+  const tab = (active: boolean) =>
+    `rounded-md px-2.5 py-1 text-xs font-bold ${active ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`;
+
+  return (
+    <Card
+      title={
+        <span className="flex items-center gap-2">
+          {unitLabel(unit, t)}
+          {edited && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:bg-blue-950 dark:text-blue-300">{t('معدّل', 'Edited')}</span>}
+        </span>
+      }
+      actions={
+        <div className="flex items-center gap-3">
+          {unit.score !== null && (
+            <span className="text-xs font-bold text-slate-500">
+              {t('الثقة', 'Confidence')}: {Math.round(unit.score * 100)}%
+            </span>
+          )}
+          {unit.editable && (
+            <div className="flex gap-1">
+              <button onClick={() => setEditing(false)} className={tab(!editing)}>{t('معاينة', 'Preview')}</button>
+              <button onClick={() => setEditing(true)} className={tab(editing)}>{t('تحرير', 'Edit')}</button>
+            </div>
+          )}
+        </div>
+      }
+    >
+      {editing ? (
+        <>
+          <textarea
+            dir="auto"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            spellCheck={false}
+            autoFocus
+            className={`h-96 w-full resize-y rounded-lg border border-slate-300 bg-transparent p-3 text-sm leading-relaxed outline-none focus:border-blue-600 dark:border-slate-700 ${
+              unit.contentFormat === 'plain_text' ? '' : 'font-mono text-xs'
+            }`}
+          />
+          {unit.contentFormat !== 'plain_text' && (
+            <p className="mt-1 text-xs text-slate-500">
+              {t('صحّح النص فقط وأبقِ الوسوم (مثل <p> و<td>) كما هي — تُستخدم لعرض الجداول والفقرات.', 'Correct the text only and keep the tags (like <p> and <td>) — they lay out tables and paragraphs.')}
+            </p>
+          )}
+          {edited && (
+            <button onClick={() => onChange(unit.content)} className="mt-2 text-xs font-bold text-red-600 hover:underline">
+              {t('تراجع عن التعديلات', 'Discard changes')}
+            </button>
+          )}
+        </>
+      ) : (
+        <div className="max-h-[70vh] overflow-y-auto">
+          <RichContent content={value} format={unit.contentFormat} />
+        </div>
+      )}
+      {!unit.editable && (
+        <p className="mt-2 text-xs text-slate-500">{t('اعتُمد تلقائياً — لا يحتاج مراجعة.', 'Accepted automatically — no review needed.')}</p>
+      )}
+    </Card>
+  );
 }
 
 function ReviewEditor({ doc }: { doc: PendingDocument }) {
@@ -89,8 +139,8 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
       </div>
       <p className="text-sm text-slate-500">
         {t(
-          'قارن النص المستخرج بالأصل وصحّح الأخطاء، ثم اعتمده. يُسجَّل الاعتماد باسمك ويُفهرس النص للبحث.',
-          'Compare the extracted text with the original and correct it, then approve. Approval is recorded under your name and the text is indexed for search.'
+          'قارن النص المستخرج بالأصل، وصحّح الأخطاء من «تحرير» (خاصة الأسماء والأرقام)، ثم اعتمده. يُحفظ ويُفهرس النص كما يظهر هنا، ويُسجَّل الاعتماد باسمك.',
+          'Compare the extracted text with the original and fix mistakes under Edit — especially names and numbers — then approve. The text is saved and indexed exactly as shown here, and the approval is recorded under your name.'
         )}
       </p>
 
@@ -104,31 +154,12 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
         <div className="space-y-4">
           {units === null && !error && <p className="text-sm text-slate-500">{t('جاري التحميل…', 'Loading…')}</p>}
           {units?.map((unit) => (
-            <Card
+            <UnitReview
               key={unit.unitId}
-              title={unitLabel(unit, t)}
-              actions={
-                unit.score !== null && (
-                  <span className="text-xs font-bold text-slate-500">
-                    {t('الثقة', 'Confidence')}: {Math.round(unit.score * 100)}%
-                  </span>
-                )
-              }
-            >
-              <textarea
-                dir="auto"
-                value={edits[unit.unitId] ?? unit.content}
-                readOnly={!unit.editable}
-                onChange={(e) => setEdits((prev) => ({ ...prev, [unit.unitId]: e.target.value }))}
-                spellCheck={false}
-                className={`h-80 w-full resize-y rounded-lg border border-slate-300 bg-transparent p-3 text-sm leading-relaxed outline-none focus:border-blue-600 dark:border-slate-700 ${
-                  unit.contentFormat === 'structured_cells' || unit.contentFormat === 'html' ? 'font-mono text-xs' : ''
-                } ${unit.editable ? '' : 'opacity-70'}`}
-              />
-              {!unit.editable && (
-                <p className="mt-1 text-xs text-slate-500">{t('اعتُمد تلقائياً — لا يحتاج مراجعة.', 'Accepted automatically — no review needed.')}</p>
-              )}
-            </Card>
+              unit={unit}
+              value={edits[unit.unitId] ?? unit.content}
+              onChange={(value) => setEdits((prev) => ({ ...prev, [unit.unitId]: value }))}
+            />
           ))}
         </div>
       </div>

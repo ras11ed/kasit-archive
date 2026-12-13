@@ -136,8 +136,16 @@ async function processDocument(documentId: string, fileName: string, data: Uint8
   });
 }
 
+// Content units: the working copy while a review is open, the approved text once accepted.
 async function getReview(documentId: string) {
   const { folder, document, request } = await loadReview(documentId);
+
+  const acceptedPath = request?.status === "open" ? null : await acceptedFile(folder);
+  const accepted: Map<string, string> = acceptedPath
+    ? new Map(
+        ((await readJson(acceptedPath)).units as { unitId: string; content: string }[]).map((u) => [u.unitId, u.content])
+      )
+    : new Map();
 
   const units = await Promise.all(
     document.units.map(async (unit) => {
@@ -149,7 +157,9 @@ async function getReview(documentId: string) {
         score: unit.score,
         reasons: unit.reasons,
         editable: Boolean(editable),
-        content: editable ? await readFile(resolve(folder, unit.reviewFile!), "utf8") : unit.content,
+        content: editable
+          ? await readFile(resolve(folder, unit.reviewFile!), "utf8")
+          : (accepted.get(unit.unitId) ?? unit.content),
       };
     })
   );

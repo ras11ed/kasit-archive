@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 
 import AppShell, { useApp } from '@/components/AppShell';
 import OriginalPreview from '@/components/OriginalPreview';
+import RichContent, { unitLabel, type ContentUnit } from '@/components/RichContent';
 import {
   api,
   BUSY_STATUSES,
@@ -30,6 +31,34 @@ export interface DocumentDetails {
   uploadedBy: string;
   reviewedBy: string | null;
   programs: { id: string; name: string }[];
+}
+
+// The approved text, as reviewers corrected it and as the assistant searches it.
+function ApprovedText({ id }: { id: string }) {
+  const { t } = useApp();
+  const [units, setUnits] = useState<ContentUnit[] | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api<{ units: ContentUnit[] }>(`/api/documents/${id}/review`)
+      .then(({ units }) => setUnits(units))
+      .catch((e) => setError(e.message));
+  }, [id]);
+
+  return (
+    <Card title={t('النص المعتمد', 'Approved text')}>
+      {error && <Notice>{error}</Notice>}
+      {!units && !error && <p className="text-sm text-slate-500">{t('جاري التحميل…', 'Loading…')}</p>}
+      <div className="divide-y divide-slate-200 dark:divide-slate-800">
+        {units?.map((unit) => (
+          <article key={unit.unitId} className="py-5 first:pt-0 last:pb-0">
+            {units.length > 1 && <h3 className="mb-2 text-xs font-extrabold text-slate-500">{unitLabel(unit, t)}</h3>}
+            <RichContent content={unit.content} format={unit.contentFormat} />
+          </article>
+        ))}
+      </div>
+    </Card>
+  );
 }
 
 function DocumentView({ id, onLoaded }: { id: string; onLoaded: (doc: DocumentDetails) => void }) {
@@ -139,9 +168,12 @@ function DocumentView({ id, onLoaded }: { id: string; onLoaded: (doc: DocumentDe
           {error && <Notice>{error}</Notice>}
         </div>
 
-        <Card title={t('المستند الأصلي', 'Original document')}>
-          <OriginalPreview id={doc.id} fileType={doc.fileType} fileName={doc.fileName} />
-        </Card>
+        <div className="min-w-0 space-y-6">
+          {(doc.status === 'indexed' || doc.status === 'indexing') && <ApprovedText id={doc.id} />}
+          <Card title={t('المستند الأصلي', 'Original document')}>
+            <OriginalPreview id={doc.id} fileType={doc.fileType} fileName={doc.fileName} />
+          </Card>
+        </div>
       </div>
     </div>
   );

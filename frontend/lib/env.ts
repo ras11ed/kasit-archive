@@ -36,7 +36,7 @@ const schema = z
 
     // Mistral: OCR (processing) and the assistant (rag)
     MISTRAL_API_KEY: text,
-    MISTRAL_MODEL: text.default("mistral-small-latest"),
+    MISTRAL_MODEL: text.default("mistral-medium-latest"),
     MISTRAL_OCR_MODEL: text.default("mistral-ocr-latest"),
 
     // AI service (ai/server.ts), reached only by the web app
