@@ -7,8 +7,8 @@
     "extract": "tsx index.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "process": "node --env-file-if-exists=.env --import tsx src/process-file-cli.ts",
-    "accept": "node --env-file-if-exists=.env --import tsx src/accept-document-cli.ts",
+    "process": "node --env-file=../../.env --import tsx src/process-file-cli.ts",
+    "accept": "node --env-file=../../.env --import tsx src/accept-document-cli.ts",
     "export:index": "node --import tsx src/export-index-document-cli.ts",
     "check": "npm run typecheck && npm test"
   },

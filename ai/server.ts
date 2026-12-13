@@ -18,20 +18,15 @@ import { parseReviewableDocument, reviewRequestSchema } from "./processing/src/d
 import { fileProcessingOptionsFromEnvironment, type PdfOcrMode } from "./processing/src/process-file-cli.ts";
 import { indexDocument, runAgent } from "./rag/index.ts";
 import type { IndexDocumentInput } from "./rag/types.ts";
+import { env } from "../frontend/lib/env.ts";
 
-const TOKEN = required("AI_SERVICE_TOKEN");
-const sql = neon(required("DATABASE_URL"));
-const RESULTS_DIR = resolve(process.env.AI_RESULTS_DIR ?? resolve(import.meta.dirname, "results"));
-const PORT = Number(process.env.AI_SERVICE_PORT ?? new URL(process.env.AI_SERVICE_URL ?? "http://127.0.0.1:4100").port);
-const OCR_MODE = (process.env.PROCESSING_PDF_OCR_MODE ??
-  (process.env.MISTRAL_API_KEY ? "missing_text" : "native_only")) as PdfOcrMode;
+// Configuration comes from the root .env, validated by the shared schema.
+const TOKEN = env.AI_SERVICE_TOKEN;
+const sql = neon(env.DATABASE_URL);
+const RESULTS_DIR = resolve(env.AI_RESULTS_DIR ?? resolve(import.meta.dirname, "results"));
+const PORT = Number(new URL(env.AI_SERVICE_URL).port || 80);
+const OCR_MODE: PdfOcrMode = env.PROCESSING_PDF_OCR_MODE ?? "missing_text";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function required(name: string) {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is not defined`);
-  return value;
-}
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {

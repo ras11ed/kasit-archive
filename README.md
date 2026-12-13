@@ -81,8 +81,11 @@ Database
 ## Run locally
 
 Two processes: the Next.js app (`frontend/`) and the AI service (`ai/server.ts`), which runs
-extraction/OCR, review completion, RAG indexing and the assistant. Both read `frontend/.env.local`
-(see `frontend/.env.example`).
+extraction/OCR, review completion, RAG indexing and the assistant.
+
+Configuration is one file: copy `.env.example` to `.env` at the repository root. Every part of
+the project (web app, AI service, drizzle-kit, `ai/` scripts) reads it through its npm scripts,
+and `frontend/lib/env.ts` validates it on startup. There is one database (`DATABASE_URL`).
 
 ```bash
 cd frontend && npm install && npx drizzle-kit migrate

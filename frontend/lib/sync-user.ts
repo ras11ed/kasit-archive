@@ -1,17 +1,9 @@
 import { eq } from "drizzle-orm";
 
 import { auth0 } from "./auth0";
+import { env } from "./env";
 import { db } from "./db";
 import { users } from "./db/schema";
-
-function adminEmails() {
-  return new Set(
-    (process.env.ADMIN_EMAILS ?? "")
-      .split(",")
-      .map((email) => email.trim().toLowerCase())
-      .filter(Boolean)
-  );
-}
 
 // Returns the database user for the Auth0 session, creating it on first login.
 export async function syncUser() {
@@ -28,7 +20,7 @@ export async function syncUser() {
     throw new Error("Auth0 user ID or email is missing");
   }
 
-  const promote = adminEmails().has(email);
+  const promote = env.ADMIN_EMAILS.includes(email);
 
   let [user] = await db
     .select()

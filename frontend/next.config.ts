@@ -1,4 +1,9 @@
+import path from "node:path";
+import { config as loadEnv } from "dotenv";
 import type { NextConfig } from "next";
+
+// The project has one environment file, at the repository root (schema: lib/env.ts).
+loadEnv({ path: path.resolve(__dirname, "../.env"), quiet: true });
 
 const nextConfig: NextConfig = {
   experimental: {

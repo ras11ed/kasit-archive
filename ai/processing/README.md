@@ -19,11 +19,10 @@ Use Node.js 24 and run commands inside ai/processing.
 
 ```powershell
 npm.cmd ci
-Copy-Item .env.example .env
 ```
 
-Copy the environment example only when creating a new local configuration.
-Set MISTRAL_API_KEY inside .env when OCR is required.
+Settings come from the single `.env` at the repository root (see `.env.example`).
+Set MISTRAL_API_KEY there when OCR is required.
 
 ## Process one file
 

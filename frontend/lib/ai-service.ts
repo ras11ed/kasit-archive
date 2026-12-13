@@ -1,3 +1,5 @@
+import { env } from "./env";
+
 // Client for the local AI service (ai/server.ts): processing, review and RAG.
 
 export class AiServiceError extends Error {
@@ -10,20 +12,13 @@ export async function aiService<T = unknown>(
   path: string,
   init: { method?: string; body?: BodyInit; json?: unknown; headers?: Record<string, string> } = {}
 ): Promise<T> {
-  const base = process.env.AI_SERVICE_URL;
-  const token = process.env.AI_SERVICE_TOKEN;
-
-  if (!base || !token) {
-    throw new AiServiceError("AI service is not configured.", 503);
-  }
-
   let response: Response;
 
   try {
-    response = await fetch(new URL(path, base), {
+    response = await fetch(new URL(path, env.AI_SERVICE_URL), {
       method: init.method ?? (init.body || init.json !== undefined ? "POST" : "GET"),
       headers: {
-        "x-service-token": token,
+        "x-service-token": env.AI_SERVICE_TOKEN,
         ...(init.json !== undefined ? { "content-type": "application/json" } : {}),
         ...init.headers,
       },

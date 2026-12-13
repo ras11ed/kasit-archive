@@ -8,10 +8,10 @@ npm run typecheck
 npm test
 ```
 
-Create a local `ai/.env` with `DATABASE_URL`, `MISTRAL_API_KEY`, and
-`MISTRAL_MODEL=mistral-small-latest`. Keep credentials in server configuration.
-Run scripts from `ai/` so dotenv resolves this file. The model setting is
-configurable and depends on models available to the API key.
+Configuration comes from the single `.env` at the repository root (see
+`.env.example`), which the npm scripts load: `DATABASE_URL`, `MISTRAL_API_KEY`
+and `MISTRAL_MODEL=mistral-small-latest`. The model setting is configurable and
+depends on models available to the API key.
 
 The `rag` package indexes approved text through `indexDocument()` and answers
 through `runAgent()`. The processing component's `indexExport.input` matches the
