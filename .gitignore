@@ -18,6 +18,7 @@ build/
 # Uploads
 uploads/
 storage/
+ai/results/
 !frontend/lib/storage/
 
 # IDE
