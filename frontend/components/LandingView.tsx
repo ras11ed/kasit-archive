@@ -1,17 +1,10 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 
 export default function LandingView() {
-  const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<'ar' | 'en'>('en');
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  if (!mounted) return null;
 
   const isRtl = lang === 'ar';
   const isDark = theme === 'dark';

@@ -78,3 +78,23 @@ Embeddings
 Indexed Document
     ↓
 Database
+## Run locally
+
+Two processes: the Next.js app (`frontend/`) and the AI service (`ai/server.ts`), which runs
+extraction/OCR, review completion, RAG indexing and the assistant. Both read `frontend/.env.local`
+(see `frontend/.env.example`).
+
+```bash
+cd frontend && npm install && npx drizzle-kit migrate
+cd ../ai && npm install && (cd processing && npm ci)
+
+cd ai && npm run serve        # AI service on 127.0.0.1:4100
+cd frontend && npm run dev    # web app on localhost:3000
+```
+
+The RAG tables need pgvector and `cd ai && npm run setup:rag` once per database.
+Set `ADMIN_EMAILS` to your email, log in, then assign users to programs on `/admin`.
+
+Document flow: upload (R2 + `documents`) → extraction (`processing`) → human review on
+`/ocr-review` → approval recorded with the reviewer → indexing (`indexed`) → searchable by Fikr.
+Extraction results are stored under `ai/results/<documentId>/`.

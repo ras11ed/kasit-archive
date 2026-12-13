@@ -1,6 +1,7 @@
 import LandingView from "@/components/LandingView";
 import { syncUser } from "@/lib/sync-user";
 import { connection } from "next/server";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 export default function Home() {
@@ -59,29 +60,5 @@ async function HomeContent() {
     return <LandingView />;
   }
 
-  return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-4">
-      <h1 className="text-3xl font-bold">KASIT Archive</h1>
-
-      <h2 className="text-xl">Welcome, {user.name}</h2>
-
-      <p>Email: {user.email}</p>
-
-      <p>Global Role: {user.globalRole}</p>
-
-      <a
-        href="/upload"
-        className="rounded-lg bg-blue-600 px-6 py-3 text-white"
-      >
-        Upload Documents
-      </a>
-
-      <a
-        href="/auth/logout"
-        className="rounded-lg bg-red-600 px-6 py-3 text-white"
-      >
-        Logout
-      </a>
-    </main>
-  );
+  redirect("/dashboard");
 }
