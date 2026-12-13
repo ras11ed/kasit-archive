@@ -3,6 +3,8 @@ import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MistralOcrProvider } from "./mistral-ocr-provider.js";
 import { processAndSaveFile } from "./process-and-save.js";
+import type { FileProcessingOptions } from "./process-file.js";
+import type { PdfOcrMode } from "./process-document.js";
 import type {
   OcrProvider,
   ImageOcrProvider,
@@ -67,6 +69,67 @@ function ocrProviderFromEnvironment():
   return provider;
 }
 
+export type { PdfOcrMode };
+
+export function fileProcessingOptionsFromEnvironment(
+  mode: PdfOcrMode,
+): FileProcessingOptions {
+  const maxFileBytes = positiveIntegerSetting(
+    "PROCESSING_MAX_FILE_BYTES",
+    20971520,
+  );
+
+  return {
+    limits: {
+      maxFileBytes,
+      maxPages: positiveIntegerSetting(
+        "PROCESSING_MAX_PAGES",
+        100,
+      ),
+      maxImagePixels: positiveIntegerSetting(
+        "PROCESSING_MAX_IMAGE_PIXELS",
+        40000000,
+      ),
+      docx: {
+        maxImages: positiveIntegerSetting(
+          "PROCESSING_DOCX_MAX_IMAGES",
+          100,
+        ),
+        maxTotalImageBytes: positiveIntegerSetting(
+          "PROCESSING_DOCX_MAX_IMAGE_BYTES",
+          20971520,
+        ),
+      },
+      xlsx: {
+        maxSheets: positiveIntegerSetting(
+          "PROCESSING_XLSX_MAX_SHEETS",
+          100,
+        ),
+        maxRowsPerSheet: positiveIntegerSetting(
+          "PROCESSING_XLSX_MAX_ROWS",
+          100000,
+        ),
+        maxColumnsPerSheet: positiveIntegerSetting(
+          "PROCESSING_XLSX_MAX_COLUMNS",
+          1000,
+        ),
+        maxCells: positiveIntegerSetting(
+          "PROCESSING_XLSX_MAX_CELLS",
+          500000,
+        ),
+      },
+    },
+    reviewThreshold: Number(
+      process.env.PROCESSING_REVIEW_THRESHOLD?.trim() ?? "0.9",
+    ),
+    ocrMode: mode,
+    ocrProvider: ocrProviderFromEnvironment(),
+    csvDelimiter: process.env.PROCESSING_CSV_DELIMITER === "tab"
+      ? "\t"
+      : process.env.PROCESSING_CSV_DELIMITER ?? ",",
+  };
+}
+
 export async function runFileCli(
   args: readonly string[] = process.argv.slice(2),
 ): Promise<void> {
@@ -85,10 +148,8 @@ export async function runFileCli(
     );
   }
 
-  const maxFileBytes = positiveIntegerSetting(
-    "PROCESSING_MAX_FILE_BYTES",
-    20971520,
-  );
+  const options = fileProcessingOptionsFromEnvironment(mode);
+  const maxFileBytes = options.limits.maxFileBytes;
 
   const absoluteInputPath = resolve(inputPath);
   const info = await stat(absoluteInputPath);
@@ -111,55 +172,7 @@ export async function runFileCli(
       fileName: basename(absoluteInputPath),
       data,
     },
-    {
-      limits: {
-        maxFileBytes,
-        maxPages: positiveIntegerSetting(
-          "PROCESSING_MAX_PAGES",
-          100,
-        ),
-        maxImagePixels: positiveIntegerSetting(
-          "PROCESSING_MAX_IMAGE_PIXELS",
-          40000000,
-        ),
-        docx: {
-          maxImages: positiveIntegerSetting(
-            "PROCESSING_DOCX_MAX_IMAGES",
-            100,
-          ),
-          maxTotalImageBytes: positiveIntegerSetting(
-            "PROCESSING_DOCX_MAX_IMAGE_BYTES",
-            20971520,
-          ),
-        },
-        xlsx: {
-          maxSheets: positiveIntegerSetting(
-            "PROCESSING_XLSX_MAX_SHEETS",
-            100,
-          ),
-          maxRowsPerSheet: positiveIntegerSetting(
-            "PROCESSING_XLSX_MAX_ROWS",
-            100000,
-          ),
-          maxColumnsPerSheet: positiveIntegerSetting(
-            "PROCESSING_XLSX_MAX_COLUMNS",
-            1000,
-          ),
-          maxCells: positiveIntegerSetting(
-            "PROCESSING_XLSX_MAX_CELLS",
-            500000,
-          ),
-        },
-      },
-      reviewThreshold: Number(
-        process.env.PROCESSING_REVIEW_THRESHOLD?.trim() ?? "0.9",
-      ),
-      ocrMode: mode,
-      ocrProvider: ocrProviderFromEnvironment(),
-      csvDelimiter: process.env.PROCESSING_CSV_DELIMITER === "tab"
-        ? "\t"
-        : process.env.PROCESSING_CSV_DELIMITER ?? ",",
-    },
+    options,
     undefined,
   );
 

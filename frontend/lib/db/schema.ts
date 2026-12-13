@@ -18,6 +18,8 @@ import {
 export const documentStatusEnum = pgEnum("document_status", [
   "uploaded",
   "processing",
+  "pending_review",
+  "indexing",
   "indexed",
   "failed",
 ]);
@@ -193,6 +195,12 @@ export const documents = pgTable("documents", {
   uploadedBy: uuid("uploaded_by")
     .notNull()
     .references(() => users.id),
+
+  processingError: text("processing_error"),
+
+  reviewedBy: uuid("reviewed_by").references(() => users.id),
+
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
 
   createdAt: timestamp("created_at", {
     withTimezone: true,

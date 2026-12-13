@@ -1,54 +1,54 @@
-
-import { auth0 } from "./auth0";
-import { db } from "./db";
-import { users } from "./db/schema";
 import { eq } from "drizzle-orm";
 
+import { auth0 } from "./auth0";
+import { env } from "./env";
+import { db } from "./db";
+import { users } from "./db/schema";
+
+// Returns the database user for the Auth0 session, creating it on first login.
 export async function syncUser() {
-  // 1. Get the authenticated user from Auth0
   const session = await auth0.getSession();
 
   if (!session?.user) {
     return null;
   }
 
-  // 2. Get Auth0 user information
   const auth0Id = session.user.sub;
-  const email = session.user.email;
+  const email = session.user.email?.toLowerCase();
 
-  // 3. Validate required information
   if (!auth0Id || !email) {
     throw new Error("Auth0 user ID or email is missing");
   }
 
-  // 4. Get user's name
-  const name = session.user.name || email;
+  const promote = env.ADMIN_EMAILS.includes(email);
 
-  // 5. Find existing user in database
-  const [existingUser] = await db
+  let [user] = await db
     .select()
     .from(users)
     .where(eq(users.auth0Id, auth0Id))
     .limit(1);
 
-  // 6. Check existing user's account status
-  if (existingUser) {
-    if (!existingUser.isActive) {
-      throw new Error("ACCOUNT_DISABLED");
-    }
-
-    return existingUser;
+  if (!user) {
+    [user] = await db
+      .insert(users)
+      .values({
+        auth0Id,
+        email,
+        name: session.user.name || email,
+        globalRole: promote ? "system_admin" : "user",
+      })
+      .returning();
+  } else if (promote && user.globalRole !== "system_admin") {
+    [user] = await db
+      .update(users)
+      .set({ globalRole: "system_admin" })
+      .where(eq(users.id, user.id))
+      .returning();
   }
 
-  // 7. Create new user
-  const [newUser] = await db
-    .insert(users)
-    .values({
-      auth0Id,
-      email,
-      name,
-    })
-    .returning();
+  if (!user.isActive) {
+    throw new Error("ACCOUNT_DISABLED");
+  }
 
-  return newUser;
+  return user;
 }

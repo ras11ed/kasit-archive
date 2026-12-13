@@ -46,25 +46,45 @@ export function createMistralSession(request: typeof fetch = fetch) {
       } : {}),
       ...(input.generationConfig?.responseMimeType === 'application/json' ? { response_format: { type: 'json_object' } } : {}),
     };
-    let response: Response | undefined;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const timeout = AbortSignal.timeout(30000);
-        response = await request('https://api.mistral.ai/v1/chat/completions', {
-          method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify(body), signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
-        });
-      } catch (error) {
-        if (init.signal?.aborted || attempt === 1) throw error;
-        continue;
+    const send = async () => {
+      let response: Response | undefined;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const timeout = AbortSignal.timeout(30000);
+          response = await request('https://api.mistral.ai/v1/chat/completions', {
+            method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body), signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+          });
+        } catch (error) {
+          if (init.signal?.aborted || attempt === 1) throw error;
+          continue;
+        }
+        if (![500, 502, 503, 504].includes(response.status) || attempt === 1) break;
+        await response.body?.cancel();
+        await new Promise(resolve => setTimeout(resolve, 1000));
       }
-      if (![500, 502, 503, 504].includes(response.status) || attempt === 1) break;
-      await response.body?.cancel();
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-    if (!response) throw new Error('Mistral connection failed');
-    if (!response.ok) throw new Error(`Mistral HTTP ${response.status}`);
-    const data = await response.json();
+      if (!response) throw new Error('Mistral connection failed');
+      if (!response.ok) throw new Error(`Mistral HTTP ${response.status}`);
+      return response.json();
+    };
+
+    // Reasoning models occasionally emit a malformed tool call (arguments in the name, or
+    // several calls). When a tool call is required, ask again rather than failing the answer.
+    const wellFormed = (choice: { message?: { tool_calls?: { function?: { name?: unknown; arguments?: unknown } }[] } } | undefined) => {
+      if (!declarations?.length) return true;
+      const calls = choice?.message?.tool_calls ?? [];
+      if (calls.length !== 1 || !declarations.some(tool => tool.name === calls[0].function?.name)) return false;
+      try {
+        const args = calls[0].function?.arguments;
+        const parsed = typeof args === 'string' ? JSON.parse(args) : args;
+        return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+      } catch {
+        return false;
+      }
+    };
+
+    let data = await send();
+    for (let retry = 0; retry < 2 && !wellFormed(data.choices?.[0]); retry++) data = await send();
     const choice = data.choices?.[0];
     const parts: Part[] = [];
     if (typeof choice?.message?.content === 'string') parts.push({ text: choice.message.content });

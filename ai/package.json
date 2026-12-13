@@ -2,11 +2,16 @@
   "name": "kasit-ai",
   "private": true,
   "type": "module",
-  "workspaces": ["rag", "analytics"],
+  "workspaces": [
+    "rag",
+    "analytics"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "tsx --test analytics/*.test.mts && tsx rag/test-chunks.ts",
-    "setup:rag": "tsx rag/setup-rag.ts"
+    "setup:rag": "node --env-file=../.env --import tsx rag/setup-rag.ts",
+    "serve": "node --env-file=../.env --import tsx server.ts",
+    "dev": "node --env-file=../.env --watch-path=server.ts --watch-path=rag --watch-path=processing/src --import tsx server.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

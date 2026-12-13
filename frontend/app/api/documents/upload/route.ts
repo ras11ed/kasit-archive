@@ -7,7 +7,8 @@ import {
 import { randomUUID } from "crypto";
 import { eq, and } from "drizzle-orm";
 
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
+import { SUPPORTED_EXTENSIONS, startProcessing } from "@/lib/processing";
 import { db } from "@/lib/db";
 import {
   academicPrograms,
@@ -25,30 +26,8 @@ export async function POST(request: Request) {
 
   try {
     // 1. Authenticate user
-    let user;
-
-    try {
-      user = await getCurrentUser();
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message === "ACCOUNT_DISABLED"
-      ) {
-        return NextResponse.json(
-          { error: "Your account is disabled." },
-          { status: 403 }
-        );
-      }
-
-      throw error;
-    }
-
-    if (!user) {
-      return NextResponse.json(
-        { error: "Authentication required." },
-        { status: 401 }
-      );
-    }
+    const { user, error } = await requireUser();
+    if (error) return error;
 
     // 2. Validate request Content-Type
     const contentType = request.headers.get("content-type");
@@ -149,10 +128,18 @@ export async function POST(request: Request) {
       );
     }
 
-    // 8. Generate unique storage key
     const extension = file.name.includes(".")
       ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
       : "";
+
+    if (!SUPPORTED_EXTENSIONS.includes(extension)) {
+      return NextResponse.json(
+        { error: `Unsupported file type. Allowed: ${SUPPORTED_EXTENSIONS.join(", ")}` },
+        { status: 415 }
+      );
+    }
+
+    // 8. Generate unique storage key
 
     storageKey = `documents/${programId}/${randomUUID()}${extension}`;
 
@@ -194,18 +181,24 @@ export async function POST(request: Request) {
       programId,
     });
 
-    // 12. Return success
+    // 12. Start extraction in the background (failures are recorded on the document)
+    const uploadedId = documentId;
+    const storagePath = storageKey;
+    documentId = null;
+    storageKey = null;
+    await startProcessing(uploadedId, file.name, fileBuffer);
+
+    // 13. Return success
     return NextResponse.json(
       {
         message: "File uploaded successfully.",
         document: {
-          id: documentId,
+          id: uploadedId,
           fileName: file.name,
           fileType: file.type || "application/octet-stream",
           fileSize: file.size,
-          storagePath: storageKey,
+          storagePath,
           programId,
-          status: "uploaded",
         },
       },
       { status: 201 }
@@ -213,7 +206,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("Upload API error:", error);
 
-    // 13. Roll back database records if necessary
+    // Roll back database records if necessary
     if (documentId) {
       try {
         await db
@@ -228,7 +221,7 @@ export async function POST(request: Request) {
       }
     }
 
-    // 14. Delete uploaded object if a later step failed
+    // Delete uploaded object if a later step failed
     if (storageKey) {
       try {
         await r2.send(
