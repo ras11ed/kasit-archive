@@ -21,6 +21,17 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const message = typeof body?.message === "string" ? body.message.trim() : "";
   const documentId = typeof body?.documentId === "string" ? body.documentId : null;
+  // Recent exchanges, so follow-up questions can be understood (at most 3, trimmed).
+  const history = (Array.isArray(body?.history) ? body.history : [])
+    .filter((turn: unknown): turn is { question: string; answer: string } => {
+      const t = turn as { question?: unknown; answer?: unknown };
+      return typeof t?.question === "string" && typeof t?.answer === "string";
+    })
+    .slice(-3)
+    .map((turn: { question: string; answer: string }) => ({
+      question: turn.question.slice(0, 1000),
+      answer: turn.answer.slice(0, 2000),
+    }));
 
   if (!message || message.length > 3000) {
     return NextResponse.json({ error: "Message must be 1–3000 characters." }, { status: 400 });
@@ -51,7 +62,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await aiService<AgentAnswer>("/ask", { json: { question: message, documentIds } });
+    const result = await aiService<AgentAnswer>("/ask", { json: { question: message, documentIds, history } });
     return NextResponse.json({ reply: result.answer, status: result.status, sources: result.sources });
   } catch (err) {
     if (err instanceof AiServiceError) {

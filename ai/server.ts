@@ -202,8 +202,29 @@ async function submitReview(documentId: string, body: unknown) {
   enqueue(documentId, () => indexAccepted(documentId, completed.indexExport.input));
 }
 
+const QUESTION_LIMIT = 3000; // rag/agent.ts rejects longer questions
+
+// The agent answers one question at a time. For follow-ups ("does he…"), recent exchanges are
+// prepended as clearly labelled context, newest kept first, within the agent's length limit.
+function withConversation(question: string, history: { question: string; answer: string }[]) {
+  const suffix = `السؤال الحالي: ${question}`;
+  const header = "سياق من المحادثة السابقة لفهم المقصود بالسؤال فقط (ليس دليلاً، ابحث في الوثائق):\n";
+  const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+  const turns: string[] = [];
+  let size = header.length + suffix.length + 2;
+
+  for (const turn of [...history].reverse()) {
+    const entry = `س: ${clip(turn.question, 300)}\nج: ${clip(turn.answer, 500)}\n`;
+    if (size + entry.length > QUESTION_LIMIT) break;
+    turns.unshift(entry);
+    size += entry.length;
+  }
+
+  return turns.length ? `${header}${turns.join("")}\n${suffix}` : question;
+}
+
 async function ask(body: unknown) {
-  const input = body as { question?: unknown; documentIds?: unknown };
+  const input = body as { question?: unknown; documentIds?: unknown; history?: unknown };
 
   if (
     typeof input?.question !== "string" ||
@@ -213,8 +234,16 @@ async function ask(body: unknown) {
     throw new HttpError(400, "question and documentIds are required.");
   }
 
+  const history = (Array.isArray(input.history) ? input.history : []).filter(
+    (turn): turn is { question: string; answer: string } =>
+      typeof turn?.question === "string" && typeof turn?.answer === "string"
+  );
+
   try {
-    return await runAgent({ question: input.question, documentIds: input.documentIds as string[] });
+    return await runAgent({
+      question: withConversation(input.question, history),
+      documentIds: input.documentIds as string[],
+    });
   } catch (error) {
     throw new HttpError(502, error instanceof Error ? error.message : "The assistant failed to answer.");
   }

@@ -48,7 +48,7 @@ export async function executeDocumentSearch(
   const hits = await searchDocuments(
     values.query,
     allowedDocumentIds,
-    3
+    6
   );
 
   return hits.map((hit, index) => ({

@@ -20,6 +20,18 @@ interface Message {
   error?: boolean;
 }
 
+// Several cited passages can come from the same page: list each file/page once.
+function groupSources(sources: Source[]) {
+  const groups = new Map<string, Source & { key: string; references: number[] }>();
+  for (const s of sources) {
+    const key = `${s.documentId}|${s.location}`;
+    const group = groups.get(key) ?? { ...s, key, references: [] };
+    group.references.push(s.reference);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 // "Fikr": answers questions from indexed archive documents (RAG), with citations.
 export default function KasitArchiveAssistant({ document }: { document: { id: string; name: string } | null }) {
   const { t } = useApp();
@@ -37,6 +49,14 @@ export default function KasitArchiveAssistant({ document }: { document: { id: st
     const message = input.trim();
     if (!message || loading) return;
 
+    // Previous successful exchanges, for follow-up questions.
+    const history = messages.flatMap((m, i) => {
+      const reply = messages[i + 1];
+      return m.role === 'user' && reply?.role === 'assistant' && !reply.error
+        ? [{ question: m.content, answer: reply.content }]
+        : [];
+    });
+
     setMessages((prev) => [...prev, { role: 'user', content: message }]);
     setInput('');
     setLoading(true);
@@ -44,7 +64,7 @@ export default function KasitArchiveAssistant({ document }: { document: { id: st
     try {
       const data = await api<{ reply: string; sources: Source[] }>('/api/ai/chat', {
         method: 'POST',
-        json: { message, documentId: document?.id },
+        json: { message, documentId: document?.id, history: history.slice(-3) },
       });
       setMessages((prev) => [...prev, { role: 'assistant', content: data.reply, sources: data.sources }]);
     } catch (error) {
@@ -88,9 +108,9 @@ export default function KasitArchiveAssistant({ document }: { document: { id: st
                   {m.role === 'assistant' && !m.error ? <RichContent content={m.content} format="markdown" /> : m.content}
                   {!!m.sources?.length && (
                     <ul className="mt-2 space-y-0.5 border-t border-slate-300 pt-2 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
-                      {m.sources.map((s) => (
-                        <li key={s.reference}>
-                          [{s.reference}]{' '}
+                      {groupSources(m.sources).map((s) => (
+                        <li key={s.key}>
+                          [{s.references.join('، ')}]{' '}
                           <a href={`/document?docId=${s.documentId}`} className="underline">
                             {s.fileName}
                           </a>{' '}
