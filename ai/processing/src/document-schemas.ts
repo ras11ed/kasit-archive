@@ -11,6 +11,7 @@ export const ocrPolicySchema = z.object({
   policyVersion: z.enum([
     "ocr-block-min-average-v1",
     "ocr-block-min-average-v2",
+    "ocr-human-review-v3",
   ]),
   threshold: z.number().gt(0).max(1),
 });

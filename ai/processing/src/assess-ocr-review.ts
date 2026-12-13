@@ -2,9 +2,12 @@ import type { OcrPage } from "./ocr-provider.js";
 
 type ReviewReason =
   | "empty_text"
+  | "human_review_required"
   | "missing_blocks"
   | "missing_confidence"
   | "missing_table_confidence"
+  | "unverified_table_structure"
+  | "invalid_table_structure"
   | "unresolved_image_region"
   | "figure_annotation_requires_review"
   | "low_confidence";
@@ -14,6 +17,13 @@ interface RegionAssessment {
   type: string;
   score: number | null;
   requiresHumanReview: boolean;
+}
+
+function confidenceLevel(score: number | null) {
+  if (score === null) return null;
+  if (score >= 0.9) return "high" as const;
+  if (score >= 0.7) return "medium" as const;
+  return "low" as const;
 }
 
 function asRecord(
@@ -36,10 +46,13 @@ function getContentScore(block: Record<string, unknown>) {
     : null;
 }
 
-function assessPage(page: OcrPage, threshold: number) {
-  const reasons = new Set<ReviewReason>();
+type TableValidation = { tableId: string; status: "verified" | "unverified" | "invalid"; issues: readonly unknown[] };
+
+function assessPage(page: OcrPage & { tableValidation?: readonly TableValidation[] }, threshold: number) {
+  const reasons = new Set<ReviewReason>(["human_review_required"]);
   const regions: RegionAssessment[] = [];
   const scoredTableIds = new Set<string>();
+  const tableValidation: TableValidation[] = [];
 
   let lowestScore = 1;
   let incompleteScores = false;
@@ -129,8 +142,18 @@ function assessPage(page: OcrPage, threshold: number) {
     reasons.add("missing_confidence");
   }
 
-   for (const value of page.tables ?? []) {
+  for (const value of page.tables ?? []) {
     const table = asRecord(value);
+
+    const validation = page.tableValidation?.find(item => item.tableId === table?.id);
+    if (validation) tableValidation.push(validation);
+    else tableValidation.push({
+      tableId: typeof table?.id === "string" ? table.id : "",
+      status: "unverified",
+      issues: [{ code: "missing_source_context", pageNumber: page.pageNumber, tableId: table?.id ?? null, row: null, column: null }],
+    });
+    if (validation?.status === "invalid") reasons.add("invalid_table_structure");
+    else if (validation?.status !== "verified") reasons.add("unverified_table_structure");
 
     if (
       typeof table?.content !== "string" ||
@@ -148,17 +171,20 @@ function assessPage(page: OcrPage, threshold: number) {
       reasons.add("missing_table_confidence");
     }
   }
+  const score = incompleteScores ? null : lowestScore;
   return {
     pageNumber: page.pageNumber,
-    score: incompleteScores ? null : lowestScore,
+    score,
+    confidenceLevel: confidenceLevel(score),
     requiresHumanReview: reasons.size > 0,
     reasons: [...reasons],
     regions,
+    tableValidation,
   };
 }
 
 export function assessOcrDocument(
-  pages: readonly OcrPage[],
+  pages: readonly (OcrPage & { tableValidation?: readonly TableValidation[] })[],
   threshold = 0.9,
 ) {
   if (
@@ -205,9 +231,10 @@ export function assessOcrDocument(
   );
 
   return {
-    policyVersion: "ocr-block-min-average-v2" as const,
+    policyVersion: "ocr-human-review-v3" as const,
     threshold,
     score: documentScore,
+    confidenceLevel: confidenceLevel(documentScore),
     decision: requiresHumanReview
       ? "needs_review" as const
       : "auto_accepted" as const,

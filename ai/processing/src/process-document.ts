@@ -9,12 +9,73 @@ import {
   materializeFigureAnnotations,
 } from "./figure-annotations.js";
 import { assessOcrDocument } from "./assess-ocr-review.js";
+import {
+  buildNativeTableDraft,
+  findPdfTableRanges,
+  groupPdfTextRows,
+} from "./extract-pdf.js";
+import {
+  inspectOcrTableStructure,
+  matchNativeTable,
+  compareOcrTableWithNative,
+} from "./analytics-facts.js";
+
+export type PdfOcrMode = "native_only" | "missing_text" | "all_pages";
 
 export interface ProcessingOptions {
   limits: PdfLimits;
-  ocrMode: "missing_text" | "all_pages";
+  ocrMode: PdfOcrMode;
   ocrProvider?: OcrProvider;
   reviewThreshold?: number;
+}
+
+type NativeDraft = ReturnType<typeof buildNativeTableDraft>;
+
+function compareNativeTableColumns(previous: NativeDraft, current: NativeDraft) {
+  const layout = (table: NativeDraft) => [
+    ...table.columns.map(({ header, parent }) => ({
+      label: [parent?.text, header.text].filter(Boolean).join(" / ")
+        .normalize("NFKC").replace(/\s+/gu, " ").trim(),
+      x: header.x,
+      end: header.x + header.width,
+    })),
+    ...table.extraColumns.map(band => ({ ...band, label: "" })),
+  ].sort((a, b) => a.x - b.x);
+
+  type Column = ReturnType<typeof layout>[number];
+  const before = layout(previous);
+  const after = layout(current);
+  const center = (c: Column) => (c.x + c.end) / 2;
+
+  const shifts = before.flatMap(column => {
+    if (!column.label || before.filter(c => c.label === column.label).length !== 1) {
+      return [];
+    }
+    const peers = after.filter(c => c.label === column.label);
+    return peers.length === 1 ? [center(peers[0]) - center(column)] : [];
+  });
+
+  const shift = shifts.length >= 2 && Math.max(...shifts) - Math.min(...shifts) <= 2
+    ? shifts.reduce((sum, value) => sum + value, 0) / shifts.length
+    : 0;
+
+  const matches = (a: Column, b: Column, offset: number) =>
+    a.label === b.label && a.x + offset < b.end && b.x < a.end + offset;
+
+  const unmatched = (from: Column[], to: Column[], offset: number) =>
+    from.flatMap((column, index) => {
+      const peers = to.filter(other => matches(column, other, offset));
+      if (peers.length === 1 &&
+          from.filter(other => matches(other, peers[0], offset)).length === 1) {
+        return [];
+      }
+      return [{ column: index + 1, label: column.label, x: column.x }];
+    });
+
+  return {
+    previousUnmatched: unmatched(before, after, shift),
+    currentUnmatched: unmatched(after, before, -shift),
+  };
 }
 
 export async function processPdfDocument(
@@ -32,6 +93,7 @@ export async function processPdfDocument(
   }
 
   if (
+    options.ocrMode !== "native_only" &&
     options.ocrMode !== "missing_text" &&
     options.ocrMode !== "all_pages"
   ) {
@@ -41,9 +103,11 @@ export async function processPdfDocument(
   const inspected = await inspectPdf(input, options.limits);
 
   const requestedPages =
-    options.ocrMode === "all_pages"
-      ? inspected.pages.map(page => page.pageNumber)
-      : inspected.ocrRequiredPages;
+    options.ocrMode === "native_only"
+      ? []
+      : options.ocrMode === "all_pages"
+        ? inspected.pages.map(page => page.pageNumber)
+        : inspected.ocrRequiredPages;
 
   const ocrPages = new Map<number, OcrPage>();
   let ocrModel: string | null = null;
@@ -112,13 +176,50 @@ export async function processPdfDocument(
       : { markdown: nativePage.text, annotations: [] };
 
     const content = figures.markdown;
-
+    const nativeTextRows = groupPdfTextRows(nativePage.positionedText);
+    const nativeTableRanges = findPdfTableRanges(nativeTextRows);
+    const candidates = nativeTableRanges.map((range, index) => ({
+      tableId: `page-${nativePage.pageNumber}:table-${index + 1}`,
+      rows: nativeTextRows.slice(range.headerRow - 1, range.lastRow),
+    }));
+    const tableValidation = (ocrPage?.tables ?? []).flatMap(value => {
+      if (typeof value !== "object" || value === null) return [];
+      const table = value as Record<string, unknown>;
+      if (typeof table.id !== "string" || typeof table.content !== "string" || table.format !== "html") return [];
+      const nativeTableId = matchNativeTable(table.content, candidates);
+      const candidate = candidates.find(item => item.tableId === nativeTableId);
+      const inspection = candidate
+        ? compareOcrTableWithNative(table.content, nativePage.pageNumber, table.id, candidate.rows)
+        : inspectOcrTableStructure(table.content, nativePage.pageNumber, table.id);
+      if (!candidate) inspection.issues.push({ code: "missing_source_context", pageNumber: nativePage.pageNumber, tableId: table.id, row: null, column: null });
+      return [{
+        tableId: table.id,
+        nativeTableId,
+        ...inspection,
+      }];
+    });
+    for (const validation of tableValidation) {
+      if (validation.nativeTableId && tableValidation.filter(item => item.nativeTableId === validation.nativeTableId).length > 1) {
+        validation.status = "unverified";
+        validation.issues.push({ code: "ambiguous_table_match", pageNumber: nativePage.pageNumber, tableId: validation.tableId, row: null, column: null });
+      }
+    }
     return {
       documentId: input.documentId,
       pageNumber: nativePage.pageNumber,
       extractionMethod: ocrPage ? "ocr" : "native_pdf",
       contentFormat: ocrPage ? "markdown" : "plain_text",
       markdown: content,
+      tableValidation,
+      ...(nativeTextRows.length > 0 && {
+        nativeTextRows,
+        nativeTableRanges,
+        nativeTableDrafts: nativeTableRanges.map((range, index) => ({
+          tableId: `page-${nativePage.pageNumber}:table-${index + 1}`,
+          reviewStatus: "pending_review" as const,
+          ...buildNativeTableDraft(nativeTextRows, range, nativeTableRanges[index - 1]?.lastRow),
+        })),
+      }),
       rawMarkdown: ocrPage?.markdown ?? null,
       figureAnnotations: figures.annotations,
       provider: ocrPage ? ocrProviderName : inspected.parser.name,
@@ -137,6 +238,11 @@ export async function processPdfDocument(
         flags: [...nativePage.flags],
         error: nativePage.error,
       },
+      nativeTextStatus: nativePage.error !== null
+        ? "failed" as const
+        : nativePage.text.trim()
+          ? "available" as const
+          : "empty" as const,
     };
   });
 
@@ -174,6 +280,21 @@ export async function processPdfDocument(
       ? "pending_review" as const
       : "auto_accepted" as const,
     review,
+    tableLayoutComparisons: assessedPages.flatMap((page, index) => {
+      const previous = assessedPages[index - 1];
+      if (page.extractionMethod !== "native_pdf" ||
+          previous?.extractionMethod !== "native_pdf") return [];
+
+      const before = previous.nativeTableDrafts?.at(-1);
+      const after = page.nativeTableDrafts?.[0];
+      if (!before || !after) return [];
+
+      return [{
+        previousTableId: before.tableId,
+        currentTableId: after.tableId,
+        ...compareNativeTableColumns(before, after),
+      }];
+    }),
     pages: assessedPages,
   };
 }

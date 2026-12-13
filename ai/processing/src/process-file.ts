@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { detectDocumentType } from "./detect-document-type.js";
-import { processPdfDocument } from "./process-document.js";
+import { processPdfDocument, type PdfOcrMode } from "./process-document.js";
 import { processImageDocument } from "./process-image.js";
 import { extractDocx, type DocxLimits } from "./extract-docx.js";
 import { extractXlsx, type XlsxLimits } from "./extract-xlsx.js";
@@ -33,7 +33,7 @@ export interface FileProcessingOptions {
   };
   reviewThreshold?: number;
   csvDelimiter?: string;
-  ocrMode?: "missing_text" | "all_pages";
+  ocrMode?: PdfOcrMode;
   ocrProvider?: OcrProvider & ImageOcrProvider;
 }
 

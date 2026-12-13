@@ -70,18 +70,18 @@ function ocrProviderFromEnvironment():
 export async function runFileCli(
   args: readonly string[] = process.argv.slice(2),
 ): Promise<void> {
-  const [inputPath, documentId, mode = "missing_text"] = args;
+  const [inputPath, documentId, mode = "native_only"] = args;
 
   if (
     args.length < 2 ||
     args.length > 3 ||
     !inputPath?.trim() ||
     !documentId?.trim() ||
-    (mode !== "missing_text" && mode !== "all_pages")
+    (mode !== "native_only" && mode !== "missing_text" && mode !== "all_pages")
   ) {
     throw new Error(
       "Usage: process-file-cli.ts <file-path> <document-id> " +
-      "[missing_text|all_pages]",
+      "[native_only|all_pages|missing_text]",
     );
   }
 

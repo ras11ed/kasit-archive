@@ -82,7 +82,7 @@ for (const [name, content] of [
   });
 }
 
-test("a valid scored table remains eligible for automatic acceptance", () => {
+test("a scored table without source evidence requires review", () => {
   const rendered = materializeTables(
     source,
     [table(validContent)],
@@ -99,8 +99,8 @@ test("a valid scored table remains eligible for automatic acceptance", () => {
     0.9,
   );
 
-  assert.equal(assessment.decision, "auto_accepted");
-  assert.equal(assessment.requiresHumanReview, false);
+  assert.equal(assessment.decision, "needs_review");
+  assert.equal(assessment.requiresHumanReview, true);
   assert.equal(assessment.score, 0.99);
 });
 

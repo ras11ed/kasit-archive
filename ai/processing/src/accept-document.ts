@@ -4,6 +4,7 @@ import {
   type ReviewableDocument,
   type ReviewableUnit,
 } from "./reviewable-document.js";
+import { validateReviewedTables } from "./validate-reviewed-tables.js";
 
 export interface UnitReview {
   documentId: string;
@@ -121,6 +122,22 @@ export function acceptDocument(
   document: ReviewableDocument,
   reviews: readonly UnitReview[] = [],
 ): AcceptedDocument {
+  return buildAcceptedDocument(document, reviews, true);
+}
+
+/** Read-only provenance replay for already accepted artifacts, not new approval. */
+export function rebuildAcceptedDocumentForVerification(
+  document: ReviewableDocument,
+  reviews: readonly UnitReview[],
+): AcceptedDocument {
+  return buildAcceptedDocument(document, reviews, false);
+}
+
+function buildAcceptedDocument(
+  document: ReviewableDocument,
+  reviews: readonly UnitReview[],
+  validateTables: boolean,
+): AcceptedDocument {
   if (
     document.schemaVersion !== 1 ||
     !document.documentId.trim() ||
@@ -237,6 +254,7 @@ export function acceptDocument(
     if (unit.contentFormat === "structured_cells") {
       validateSheetContent(content, unit.reference);
     }
+    if (validateTables) validateReviewedTables(unit, content);
 
     return {
       unitId: unit.unitId,

@@ -41,7 +41,8 @@ export interface ReviewableUnit {
   ocrPolicy?: {
     policyVersion:
       | "ocr-block-min-average-v1"
-      | "ocr-block-min-average-v2";
+      | "ocr-block-min-average-v2"
+      | "ocr-human-review-v3";
     threshold: number;
   };
 }
@@ -77,6 +78,112 @@ function createUnit(
     sourceContentHash: contentHash(input.content),
   };
 }
+type PdfPage = Extract<ProcessedFile, { kind: "pdf" }>["document"]["pages"][number];
+
+function renderNativeReviewTables(
+  rows: NonNullable<PdfPage["nativeTextRows"]>,
+  tables: NonNullable<PdfPage["nativeTableDrafts"]>,
+): {
+  content: string;
+  reviewNotes: Array<Record<string, unknown>>;
+} {
+  const escape = (s: string) => s.replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(/[\r\n]+/g, " ");
+
+  const rowHtml = (tag: "th" | "td", cells: string[]) =>
+    "<tr>" + cells.map(s => `<${tag}>${escape(s)}</${tag}>`).join("") + "</tr>";
+
+  const cellText = (items: { text: string }[]) => items.map(i => i.text).join(" | ");
+  const paragraphs = (from: number, to: number) => rows.slice(from, to)
+    .map(row => `<p>${escape(row.items.map(i => i.text).join(" "))}</p>`);
+
+  const output: string[] = [];
+  const reviewNotes: Array<Record<string, unknown>> = [];
+  let next = 0;
+
+  for (const table of tables) {
+    output.push(...paragraphs(next, table.headerRow - 1));
+
+    const bands = table.extraColumns ?? [];
+    const positions = [...table.columns.map(c => c.header.x), ...bands.map(b => b.x)];
+    const order = positions.map((x, index) => ({ x, index })).sort((a, b) => a.x - b.x);
+    const inPageOrder = (cells: string[]) => order.map(c => cells[c.index]);
+
+    const headers = table.columns.map(c => c.header.text);
+
+    table.columns.forEach((column, index) => {
+      if (!column.parent) return;
+
+      reviewNotes.push({
+        kind: "table_header_relationship",
+        tableId: table.tableId,
+        rowNumber: 1,
+        columnNumber: order.findIndex(item => item.index === index) + 1,
+        currentValue: column.header.text,
+        proposedValue: null,
+        candidateParentText: column.parent.text,
+        requiresHumanReview: true,
+      });
+    });
+    const head = rowHtml("th", inPageOrder([...headers, ...bands.map(() => "")]));
+    const notes: string[] = [];
+
+    const body = table.rows.map((row, index) => {
+      const slots = bands.map((): typeof row.labels => []);
+      const loose: typeof row.labels = [];
+
+      for (const piece of [...row.labels, ...row.unresolved]) {
+        const slot = bands.findIndex(b => piece.x >= b.x && piece.x + piece.width <= b.end);
+        if (slot >= 0) slots[slot].push(piece);
+        else loose.push(piece);
+      }
+
+      const extraCells = slots.map(parts => {
+        if (parts.length <= 1) return parts[0]?.text ?? "";
+        loose.push(...parts);
+        return "";
+      });
+
+      if (row.inheritedLabel) {
+        reviewNotes.push({
+          kind: "table_cell_suggestion",
+          tableId: table.tableId,
+          rowNumber: index + 2,
+          // The existing extraction does not establish a reliable target column.
+          columnNumber: null,
+          currentValue: null,
+          proposedValue: row.inheritedLabel.text,
+          requiresHumanReview: true,
+        });
+      }
+
+      if (loose.length > 0) {
+        const sourceText = cellText(loose);
+
+        reviewNotes.push({
+          kind: "unplaced_table_source_text",
+          tableId: table.tableId,
+          rowNumber: index + 2,
+          columnNumber: null,
+          sourceText,
+          requiresHumanReview: true,
+        });
+
+        // Preserve actual source text without adding generated review instructions.
+        notes.push(`<p>${escape(sourceText)}</p>`);
+      }
+      return rowHtml("td", inPageOrder([...row.values.map(cellText), ...extraCells]));
+    });
+
+    output.push(`<table dir="ltr">${head}${body.join("")}</table>`, ...notes);
+    next = table.lastRow;
+  }
+
+  return {
+    content: output.concat(paragraphs(next, rows.length)).join("\n\n"),
+    reviewNotes,
+  };
+}
 
 export function createReviewableDocument(
   result: ProcessedFile,
@@ -87,25 +194,38 @@ export function createReviewableDocument(
 
   if (result.kind === "pdf" || result.kind === "image") {
     for (const page of result.document.pages) {
+      const tableReview =
+        "nativeTableDrafts" in page &&
+        page.extractionMethod === "native_pdf" &&
+        page.nativeTableDrafts?.length &&
+        page.nativeTextRows
+          ? renderNativeReviewTables(page.nativeTextRows, page.nativeTableDrafts)
+          : null;
       units.push(createUnit({
         unitId: `page-${page.pageNumber}`,
         reference: result.kind === "pdf"
           ? { kind: "pdf_page", pageNumber: page.pageNumber }
           : { kind: "image", pageNumber: 1 },
         contentFormat:
-          page.contentFormat === "plain_text"
-            ? "plain_text"
-            : "markdown",
-        content: page.markdown,
+          tableReview !== null || page.contentFormat !== "plain_text"
+            ? "markdown"
+            : "plain_text",
+        content: tableReview?.content ?? page.markdown,
+
         reviewStatus: page.reviewStatus,
         reviewFile: page.reviewStatus === "pending_review"
           ? `page-${page.pageNumber}-review.md`
           : null,
         score: page.reviewAssessment.score,
         reasons: [...page.reviewAssessment.reasons],
-        regions: page.reviewAssessment.regions.filter(
-          region => region.requiresHumanReview,
-        ),
+        regions: [
+          ...page.reviewAssessment.regions.filter(region => region.requiresHumanReview),
+          ...page.reviewAssessment.tableValidation.filter(table => table.status !== "verified"),
+          ...(tableReview?.reviewNotes ?? []).map(note => ({
+            ...note,
+            reference: { kind: "pdf_page", pageNumber: page.pageNumber },
+          })),
+        ],
       }));
     }
   } else if (result.kind === "docx") {
@@ -166,9 +286,10 @@ export function createReviewableDocument(
           : null,
         score: assessment.score,
         reasons: [...assessment.reasons],
-        regions: assessment.regions.filter(
-          region => region.requiresHumanReview,
-        ),
+        regions: [
+          ...assessment.regions.filter(region => region.requiresHumanReview),
+          ...assessment.tableValidation.filter(table => table.status !== "verified"),
+        ],
         ocrPolicy: {
           policyVersion: image.policyVersion,
           threshold: content.imageOcrThreshold,

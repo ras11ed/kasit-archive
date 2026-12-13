@@ -277,7 +277,7 @@ for (const score of [0.94, 0.8]) {
     assert.equal(result.kind, "image");
     if (result.kind !== "image") throw new Error("Expected image.");
 
-    const needsReview = score < 0.9;
+    const needsReview = true;
 
     assert.equal(result.document.review.requiresHumanReview, needsReview);
     assert.match(result.document.pages[0].markdown, /\| اسم \|/);
@@ -395,7 +395,7 @@ for (const score of [0.9, 0.8]) {
     assert.equal(image.score, score);
     assert.equal(
       image.reviewStatus,
-      score >= 0.9 ? "auto_accepted" : "pending_review",
+      "pending_review",
     );
     assert.equal(image.ocrPolicy?.threshold, 0.9);
 
@@ -407,7 +407,7 @@ for (const score of [0.9, 0.8]) {
       request.items.some((item: { unitId: string }) =>
         item.unitId === image.unitId,
       ),
-      score < 0.9,
+      true,
     );
 
     // An image policy must never automatically approve native text.
@@ -437,7 +437,7 @@ for (const score of [0.9, 0.8]) {
     assert.ok(acceptedImage);
     assert.equal(
       acceptedImage.approval.method,
-      score >= 0.9 ? "automatic" : "human",
+      "human",
     );
 
 
@@ -581,12 +581,12 @@ for (const kind of ["image", "docx"] as const) {
     if (kind === "docx") {
       assert.equal(
         unit.ocrPolicy?.policyVersion,
-        "ocr-block-min-average-v2",
+        "ocr-human-review-v3",
       );
     } else {
       assert.equal(
         baseline.policyVersion,
-        "ocr-block-min-average-v2",
+        "ocr-human-review-v3",
       );
     }
 
