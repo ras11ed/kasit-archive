@@ -1,0 +1,10 @@
+{
+  "name": "@kasit/analytics",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./statistics.ts",
+    "./agent": "./agent.ts"
+  }
+}
