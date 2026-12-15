@@ -7,7 +7,7 @@ import type {
   IndexDocumentInput,
 } from "./index-document-types.js";
 
-function describeLocation(reference: ContentReference): string {
+export function describeLocation(reference: ContentReference): string {
   switch (reference.kind) {
     case "pdf_page":
       return `صفحة ${reference.pageNumber}`;

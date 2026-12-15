@@ -3,6 +3,7 @@ export interface MetricRecord {
   documentId: string;
   fileName: string;
   page: number;
+  location?: string; // the place in the source when it is not simply a page
   table: string;
   approved: boolean;
   metric: 'student_count';

@@ -47,6 +47,17 @@ async function main(): Promise<void> {
     ON rag_chunks (document_id)
   `;
 
+  // سجلات الإحصاءات المستخرجة من الجداول المعتمدة (analytics/records-store.ts)
+  await sql`
+    CREATE TABLE IF NOT EXISTS analytics_records (
+      document_id UUID NOT NULL
+        REFERENCES rag_documents(id) ON DELETE CASCADE,
+      record_id TEXT NOT NULL,
+      record JSONB NOT NULL,
+      PRIMARY KEY (document_id, record_id)
+    )
+  `;
+
   // نتأكد من أبعاد العمود حتى لو الجدول موجود من قبل
   const columns = await sql`
     SELECT format_type(atttypid, atttypmod) AS column_type

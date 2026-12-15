@@ -18,6 +18,8 @@ import { parseReviewableDocument, reviewRequestSchema } from "./processing/src/d
 import { fileProcessingOptionsFromEnvironment, type PdfOcrMode } from "./processing/src/process-file-cli.ts";
 import { indexDocument, runAgent } from "./rag/index.ts";
 import type { IndexDocumentInput } from "./rag/types.ts";
+import { answerFromStatistics } from "./analytics/agent.ts";
+import { loadRecords, readMetricRecords, saveRecords } from "./analytics/records-store.ts";
 import { env } from "./env.ts";
 import { persist, restore } from "./results-store.ts";
 
@@ -74,8 +76,24 @@ async function indexAccepted(documentId: string, input: IndexDocumentInput) {
 
   const [existing] = await sql`SELECT 1 FROM rag_documents WHERE id = ${documentId}::uuid`;
   if (!existing) await indexDocument(input);
+  await indexStatistics(documentId);
 
   await setStatus(documentId, "indexed");
+}
+
+// Student counts in the approved tables, for exact statistics answers. The document stays
+// searchable without them, so a failure here is logged and does not fail the document.
+async function indexStatistics(documentId: string) {
+  try {
+    const folder = await resultFolder(documentId);
+    const accepted = folder && (await acceptedFile(folder));
+    if (!accepted) throw new Error("No accepted result for this document.");
+    const records = await readMetricRecords(accepted);
+    await saveRecords(sql, documentId, records);
+    console.log(`[${documentId}] ${records.length} statistics records`);
+  } catch (error) {
+    console.error(`[${documentId}] statistics were not saved`, error);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -248,11 +266,20 @@ async function ask(body: unknown) {
       typeof turn?.question === "string" && typeof turn?.answer === "string"
   );
 
+  const documentIds = input.documentIds as string[];
+  const conversation = withConversation(input.question, history);
+
   try {
-    return await runAgent({
-      question: withConversation(input.question, history),
-      documentIds: input.documentIds as string[],
-    });
+    const statistics = await answerFromStatistics(
+      input.question, await loadRecords(sql, documentIds), documentIds, conversation
+    );
+    if (statistics) return statistics;
+  } catch (error) {
+    console.error("Statistics are unavailable; searching documents instead.", error);
+  }
+
+  try {
+    return await runAgent({ question: conversation, documentIds });
   } catch (error) {
     throw new HttpError(502, error instanceof Error ? error.message : "The assistant failed to answer.");
   }

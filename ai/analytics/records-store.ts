@@ -1,0 +1,83 @@
+import type { NeonQueryFunction } from '@neondatabase/serverless';
+import { buildGeneralAnalyticsDraft } from '../processing/src/analytics-facts.ts';
+import { describeLocation } from '../processing/src/build-index-document.ts';
+import { extractContentBlocks, sheetSchema } from '../processing/src/extract-content-blocks.ts';
+import { loadAcceptedDocument } from '../processing/src/load-accepted-document.ts';
+import { extractMetricRecords, type StatisticsTable } from './extract-records.ts';
+import type { MetricRecord } from './statistics.ts';
+
+type Sql = NeonQueryFunction<false, false>;
+
+function sheetGrid(data: unknown): string[][] {
+  return sheetSchema.parse(data).rows.map(row => {
+    const cells: string[] = [];
+    for (const cell of row.cells) {
+      const letters = cell.address.replace(/\d+$/, '');
+      const column = [...letters].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0);
+      cells[column - 1] = cell.text;
+    }
+    return Array.from(cells, text => text ?? '');
+  });
+}
+
+// Reads student counts from the text a reviewer approved. Older automatic approvals are not used.
+export async function readMetricRecords(acceptedFilePath: string): Promise<MetricRecord[]> {
+  const document = await loadAcceptedDocument(acceptedFilePath);
+  const units = new Map(document.units.map(unit => [unit.unitId, unit]));
+  const tables = buildGeneralAnalyticsDraft(document).tables.flatMap((table): StatisticsTable[] => {
+    const unit = units.get(table.unitId)!;
+    if (unit.approval.method !== 'human') return [];
+    const { reference } = unit;
+    const base = {
+      tableId: table.tableId, documentId: document.documentId, fileName: document.source.fileName,
+      page: reference.kind === 'pdf_page' ? reference.pageNumber : reference.kind === 'worksheet' ? reference.sheetNumber : 1,
+      location: describeLocation(reference), approved: true,
+    };
+    if (table.format === 'structured_cells') {
+      const heading = reference.kind === 'worksheet' ? reference.sheetName : '';
+      return [{ ...base, caption: '', heading, text: '', grid: sheetGrid(table.data) }];
+    }
+    if (!table.grid) return [];
+    const blocks = extractContentBlocks(unit);
+    const index = blocks.findIndex(block => block.kind === 'table' && table.tableId.endsWith(`:table-${block.tableIndex! + 1}`));
+    const heading = blocks.slice(Math.max(0, index - 2), index).filter(block => block.kind === 'text');
+    return [{
+      ...base, caption: (table.data as { caption: string }).caption,
+      heading: heading.map(block => block.text).join('\n'),
+      text: blocks.filter(block => block.kind === 'text').map(block => block.text).join('\n'),
+      grid: table.grid.map(row => row.map(cell => cell?.text ?? '')),
+    }];
+  });
+  return extractMetricRecords(tables);
+}
+
+export async function saveRecords(sql: Sql, documentId: string, records: readonly MetricRecord[]) {
+  await sql.transaction([
+    sql`DELETE FROM analytics_records WHERE document_id = ${documentId}::uuid`,
+    ...records.map(record => sql`
+      INSERT INTO analytics_records (document_id, record_id, record)
+      VALUES (${documentId}::uuid, ${record.id}, ${JSON.stringify(record)}::jsonb)
+    `),
+  ]);
+}
+
+export async function loadRecords(sql: Sql, documentIds: readonly string[]): Promise<MetricRecord[]> {
+  if (!documentIds.length) return [];
+  const rows = await sql`
+    SELECT record FROM analytics_records
+    WHERE document_id = ANY(${documentIds as string[]}::uuid[])
+    ORDER BY document_id, record_id
+  `;
+  return withoutCopies(rows.map(row => row.record as MetricRecord));
+}
+
+// The same report is often archived more than once. Equal copies of a count are one fact;
+// different values are both kept, so getStatistics refuses to choose between them.
+export function withoutCopies(records: readonly MetricRecord[]): MetricRecord[] {
+  const facts = new Map<string, MetricRecord>();
+  for (const record of records) {
+    const key = JSON.stringify([record.metric, record.snapshot, record.degree, record.department, record.gender, record.value]);
+    if (!facts.has(key)) facts.set(key, record);
+  }
+  return [...facts.values()];
+}
