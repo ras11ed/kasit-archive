@@ -8,8 +8,11 @@ npm run typecheck
 npm test
 ```
 
-Create a local `ai/.env` with `DATABASE_URL`, `MISTRAL_API_KEY`, and
-`MISTRAL_MODEL=mistral-small-latest`. Keep credentials in server configuration.
+Copy `ai/.env.example` to `ai/.env` and fill in `DATABASE_URL` and
+`MISTRAL_API_KEY`. The tested setting is `MISTRAL_MODEL=mistral-small-latest`.
+When using the integrated website, use its repository-root `.env` and startup
+scripts, which load the shared environment for the website and AI service.
+Keep credentials in server configuration.
 Run scripts from `ai/` so dotenv resolves this file. The model setting is
 configurable and depends on models available to the API key.
 
