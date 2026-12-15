@@ -1,0 +1,365 @@
+// AI service used by the Next.js app (frontend/lib/ai-service.ts).
+// Runs extraction (processing/), human-review completion and RAG indexing/answers (rag/).
+// Bind locally by default. Hosted containers explicitly opt into external traffic.
+//
+// Document status lifecycle (documents.status):
+//   uploaded → processing → pending_review → indexing → indexed, or failed at any step.
+
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { neon } from "@neondatabase/serverless";
+
+import { processAndSaveFile } from "./processing/src/process-and-save.ts";
+import { completeStoredReview } from "./processing/src/accept-document-cli.ts";
+import { exportIndexDocument } from "./processing/src/export-index-document-cli.ts";
+import { parseReviewableDocument, reviewRequestSchema } from "./processing/src/document-schemas.ts";
+import { fileProcessingOptionsFromEnvironment, type PdfOcrMode } from "./processing/src/process-file-cli.ts";
+import { indexDocument, runAgent } from "./rag/index.ts";
+import type { IndexDocumentInput } from "./rag/types.ts";
+import { answerFromStatistics } from "./analytics/agent.ts";
+import { loadRecords, readMetricRecords, saveRecords } from "./analytics/records-store.ts";
+import { env } from "./env.ts";
+import { persist, restore } from "./results-store.ts";
+
+// Local scripts read the root .env. Containers receive only worker settings.
+const TOKEN = env.AI_SERVICE_TOKEN;
+const sql = neon(env.DATABASE_URL);
+const RESULTS_DIR = resolve(env.AI_RESULTS_DIR ?? resolve(import.meta.dirname, "results"));
+const PORT = Number(process.env.PORT || new URL(env.AI_SERVICE_URL).port || 4100);
+const HOST = process.env.AI_BIND_HOST || "127.0.0.1";
+const OCR_MODE: PdfOcrMode = env.PROCESSING_PDF_OCR_MODE ?? "missing_text";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Jobs: one at a time, since OCR and embeddings are CPU/API heavy.
+
+const active = new Set<string>();
+let queue = Promise.resolve();
+let keepAlive: ((job: Promise<void>) => void) | undefined;
+export function trackJobs(track: (job: Promise<void>) => void) {
+  keepAlive = track;
+}
+
+function enqueue(documentId: string, job: () => Promise<void>) {
+  if (active.has(documentId)) throw new HttpError(409, "This document is already being processed.");
+  active.add(documentId);
+
+  queue = queue
+    .then(job)
+    .catch(async (error: unknown) => {
+      const message = error instanceof Error ? error.message : "Processing failed.";
+      console.error(`[${documentId}]`, error);
+      await setStatus(documentId, "failed", message.slice(0, 1000));
+    })
+    .finally(() => active.delete(documentId));
+  keepAlive?.(queue);
+}
+
+async function setStatus(documentId: string, status: string, error: string | null = null) {
+  await sql`
+    UPDATE documents
+    SET status = ${status}::document_status, processing_error = ${error}
+    WHERE id = ${documentId}::uuid
+  `;
+}
+
+async function indexAccepted(documentId: string, input: IndexDocumentInput) {
+  await setStatus(documentId, "indexing");
+
+  const [existing] = await sql`SELECT 1 FROM rag_documents WHERE id = ${documentId}::uuid`;
+  if (!existing) await indexDocument(input);
+  await indexStatistics(documentId);
+
+  await setStatus(documentId, "indexed");
+}
+
+// Student counts in the approved tables, for exact statistics answers. The document stays
+// searchable without them, so a failure here is logged and does not fail the document.
+async function indexStatistics(documentId: string) {
+  try {
+    const folder = await resultFolder(documentId);
+    const accepted = folder && (await acceptedFile(folder));
+    if (!accepted) throw new Error("No accepted result for this document.");
+    const records = await readMetricRecords(accepted);
+    await saveRecords(sql, documentId, records);
+    console.log(`[${documentId}] ${records.length} statistics records`);
+  } catch (error) {
+    console.error(`[${documentId}] statistics were not saved`, error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Stored results: RESULTS_DIR/<documentId>/document-<uuid>/
+
+async function resultFolder(documentId: string) {
+  const root = resolve(RESULTS_DIR, documentId);
+  const entries = await readdir(root).catch(() => []);
+  const folder = entries.find((name) => name.startsWith("document-"));
+  return folder ? resolve(root, folder) : restore(documentId, root);
+}
+
+async function acceptedFile(folder: string) {
+  const entries = await readdir(folder);
+  const accepted = entries.filter((name) => /^accepted-.+\.json$/.test(name)).sort();
+  return accepted.length ? resolve(folder, accepted[accepted.length - 1]) : null;
+}
+
+async function readJson(path: string) {
+  return JSON.parse((await readFile(path, "utf8")).replace(/^﻿/, ""));
+}
+
+async function loadReview(documentId: string) {
+  const folder = await resultFolder(documentId);
+  if (!folder) throw new HttpError(404, "No extraction result for this document.");
+
+  const document = parseReviewableDocument(await readJson(resolve(folder, "reviewable-document.json")));
+  const request =
+    document.reviewStatus === "pending_review"
+      ? reviewRequestSchema.parse(await readJson(resolve(folder, "review-request.json")))
+      : null;
+
+  return { folder, document, request };
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+
+async function processDocument(documentId: string, fileName: string, data: Uint8Array) {
+  enqueue(documentId, async () => {
+    await setStatus(documentId, "processing");
+
+    // A previous attempt that was already approved only needs indexing again.
+    const previous = await resultFolder(documentId);
+    const accepted = previous && (await acceptedFile(previous));
+    if (accepted) {
+      const { input } = await exportIndexDocument(accepted);
+      return indexAccepted(documentId, input);
+    }
+
+    const root = resolve(RESULTS_DIR, documentId);
+    await rm(root, { recursive: true, force: true });
+
+    const result = await processAndSaveFile(
+      { documentId, fileName, data },
+      fileProcessingOptionsFromEnvironment(OCR_MODE),
+      root
+    );
+
+    await persist(documentId, result.saved.outputDirectory);
+    if (result.indexExport) {
+      await indexAccepted(documentId, result.indexExport.input);
+    } else {
+      await setStatus(documentId, "pending_review");
+    }
+  });
+}
+
+// Content units: the working copy while a review is open, the approved text once accepted.
+async function getReview(documentId: string) {
+  const { folder, document, request } = await loadReview(documentId);
+
+  const acceptedPath = request?.status === "open" ? null : await acceptedFile(folder);
+  const accepted: Map<string, string> = acceptedPath
+    ? new Map(
+        ((await readJson(acceptedPath)).units as { unitId: string; content: string }[]).map((u) => [u.unitId, u.content])
+      )
+    : new Map();
+
+  const units = await Promise.all(
+    document.units.map(async (unit) => {
+      const editable = request?.status === "open" && unit.reviewStatus === "pending_review" && unit.reviewFile;
+      return {
+        unitId: unit.unitId,
+        reference: unit.reference,
+        contentFormat: unit.contentFormat,
+        score: unit.score,
+        reasons: unit.reasons,
+        editable: Boolean(editable),
+        content: editable
+          ? await readFile(resolve(folder, unit.reviewFile!), "utf8")
+          : (accepted.get(unit.unitId) ?? unit.content),
+      };
+    })
+  );
+
+  return {
+    fileKind: document.fileKind,
+    reviewStatus: request?.status ?? "not_required",
+    score: document.score,
+    units,
+  };
+}
+
+async function submitReview(documentId: string, body: unknown) {
+  const input = body as { reviewerName?: unknown; units?: unknown };
+  const reviewerName = typeof input?.reviewerName === "string" ? input.reviewerName.trim() : "";
+  const units = Array.isArray(input?.units) ? (input.units as { unitId: string; content: string }[]) : null;
+
+  if (!reviewerName || !units) throw new HttpError(400, "reviewerName and units are required.");
+  if (active.has(documentId)) throw new HttpError(409, "This document is already being processed.");
+
+  const { folder, document, request } = await loadReview(documentId);
+  if (request?.status !== "open") throw new HttpError(409, "This document has no open review.");
+
+  for (const { unitId, content } of units) {
+    const unit = document.units.find((u) => u.unitId === unitId);
+    if (!unit || unit.reviewStatus !== "pending_review" || !unit.reviewFile) {
+      throw new HttpError(400, `Unit ${unitId} is not under review.`);
+    }
+    await writeFile(resolve(folder, unit.reviewFile), content, "utf8");
+  }
+
+  let completed;
+  try {
+    completed = await completeStoredReview(folder, { reviewerName });
+  } catch (error) {
+    // Validation of the corrected content (e.g. malformed table cells) — the reviewer can fix and resubmit.
+    throw new HttpError(422, error instanceof Error ? error.message : "Review could not be accepted.");
+  }
+
+  await persist(documentId, folder);
+  enqueue(documentId, () => indexAccepted(documentId, completed.indexExport.input));
+}
+
+const QUESTION_LIMIT = 3000; // rag/agent.ts rejects longer questions
+
+// The agent answers one question at a time. For follow-ups ("does he…"), recent exchanges are
+// prepended as clearly labelled context, newest kept first, within the agent's length limit.
+function withConversation(question: string, history: { question: string; answer: string }[]) {
+  const suffix = `السؤال الحالي: ${question}`;
+  const header = "سياق من المحادثة السابقة لفهم المقصود بالسؤال فقط (ليس دليلاً، ابحث في الوثائق):\n";
+  const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+  const turns: string[] = [];
+  let size = header.length + suffix.length + 2;
+
+  for (const turn of [...history].reverse()) {
+    const entry = `س: ${clip(turn.question, 300)}\nج: ${clip(turn.answer, 500)}\n`;
+    if (size + entry.length > QUESTION_LIMIT) break;
+    turns.unshift(entry);
+    size += entry.length;
+  }
+
+  return turns.length ? `${header}${turns.join("")}\n${suffix}` : question;
+}
+
+async function ask(body: unknown) {
+  const input = body as { question?: unknown; documentIds?: unknown; history?: unknown };
+
+  if (
+    typeof input?.question !== "string" ||
+    !Array.isArray(input.documentIds) ||
+    !input.documentIds.every((id) => typeof id === "string" && UUID.test(id))
+  ) {
+    throw new HttpError(400, "question and documentIds are required.");
+  }
+
+  const history = (Array.isArray(input.history) ? input.history : []).filter(
+    (turn): turn is { question: string; answer: string } =>
+      typeof turn?.question === "string" && typeof turn?.answer === "string"
+  );
+
+  const documentIds = input.documentIds as string[];
+  const conversation = withConversation(input.question, history);
+
+  try {
+    const statistics = await answerFromStatistics(
+      input.question, await loadRecords(sql, documentIds), documentIds, conversation
+    );
+    if (statistics) return statistics;
+  } catch (error) {
+    console.error("Statistics are unavailable; searching documents instead.", error);
+  }
+
+  try {
+    return await runAgent({ question: conversation, documentIds });
+  } catch (error) {
+    throw new HttpError(502, error instanceof Error ? error.message : "The assistant failed to answer.");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP
+
+async function readBody(request: IncomingMessage, limit: number) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) throw new HttpError(413, "Request body is too large.");
+    chunks.push(chunk);
+  }
+
+  return Buffer.concat(chunks);
+}
+
+function authorized(request: IncomingMessage) {
+  const given = Buffer.from(String(request.headers["x-service-token"] ?? ""));
+  const expected = Buffer.from(TOKEN);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+function send(response: ServerResponse, status: number, body: unknown) {
+  response.writeHead(status, { "content-type": "application/json" });
+  response.end(JSON.stringify(body));
+}
+
+async function route(request: IncomingMessage, response: ServerResponse) {
+  const { pathname } = new URL(request.url ?? "/", "http://localhost");
+  const method = request.method ?? "GET";
+
+  if (pathname === "/health") return send(response, 200, { ok: true, queue: active.size });
+  if (!authorized(request)) throw new HttpError(401, "Invalid service token.");
+
+  if (pathname === "/ask" && method === "POST") {
+    return send(response, 200, await ask(JSON.parse((await readBody(request, 1 << 20)).toString())));
+  }
+
+  const match = pathname.match(/^\/documents\/([^/]+)\/(process|review)$/);
+  if (!match || !UUID.test(match[1])) throw new HttpError(404, "Not found.");
+  const [, documentId, action] = match;
+
+  if (action === "process" && method === "POST") {
+    const fileName = decodeURIComponent(String(request.headers["x-file-name"] ?? ""));
+    if (!fileName) throw new HttpError(400, "x-file-name header is required.");
+    const maxBytes = fileProcessingOptionsFromEnvironment(OCR_MODE).limits.maxFileBytes;
+    const data = await readBody(request, maxBytes);
+    await processDocument(documentId, fileName, new Uint8Array(data));
+    return send(response, 202, { ok: true });
+  }
+
+  if (action === "review" && method === "GET") return send(response, 200, await getReview(documentId));
+
+  if (action === "review" && method === "POST") {
+    await submitReview(documentId, JSON.parse((await readBody(request, 50 << 20)).toString()));
+    return send(response, 202, { ok: true });
+  }
+
+  throw new HttpError(405, "Method not allowed.");
+}
+
+// Jobs do not survive a restart: mark interrupted ones failed so they can be retried.
+if (process.env.FIKR_HOSTED !== "1") await sql`
+  UPDATE documents
+  SET status = 'failed', processing_error = 'Interrupted by an AI service restart. Retry processing.'
+  WHERE status IN ('processing', 'indexing')
+`;
+
+export const server = createServer((request, response) => {
+  route(request, response).catch((error: unknown) => {
+    const status = error instanceof HttpError ? error.status : error instanceof SyntaxError ? 400 : 500;
+    if (status === 500) console.error(error);
+    send(response, status, { error: error instanceof Error ? error.message : "Internal error." });
+  });
+});
+if (process.env.FIKR_HOSTED !== "1") server.listen(PORT, HOST, () => {
+  console.log(`AI service on http://${HOST}:${PORT} (PDF OCR mode: ${OCR_MODE}, results: ${RESULTS_DIR})`);
+});

@@ -42,22 +42,25 @@ and an insufficient-evidence response. Account billing and service availability
 still determine whether live generation can run.
 ## Analytics integration
 
-The backend supplies approved `MetricRecord[]` and authenticated document scope.
+`worker.ts` connects this to the chat. When a document is indexed, `analytics/extract-records.ts`
+reads student counts from the human-approved tables and `analytics/records-store.ts` saves them
+in `analytics_records`. `/ask` loads the records of the permitted documents and tries
+`answerFromStatistics` first; everything else, and any analytics failure, goes to `runAgent`.
+
+`npm run setup:rag` creates `analytics_records`; run it again on databases set up earlier.
+Documents indexed before the table existed have no records until they are indexed again.
+
+A table is used only if it names departments, gender (as columns or as rows), a date or
+academic year, and students, and its own totals add up. Tables split by major, graduates,
+admissions, several dates or unclear degrees are skipped and stay searchable as text.
+Equal copies of a report count once; reports that disagree are left to document search.
+
+The frontend supplies the authenticated document scope.
 The shared record type is in `analytics/statistics.ts`. Each record represents
 one department/gender/degree/snapshot cell, with filename, page and table source.
 `degree: "all"` represents a reviewed all-degree total, not an inferred sum of
 degree-specific rows. Missing values are `null`. Dates and academic years are
 separate fields. Duplicate cells require resolution before aggregation.
-
-```ts
-import { planAnalytics, executeAnalyticsPlan } from './analytics/agent.ts';
-import { runAgent } from './rag/index.ts';
-
-// Obtain approvedRecords and permittedIds through authenticated backend logic.
-const plan = await planAnalytics(question, approvedRecords, permittedIds);
-const result = executeAnalyticsPlan(plan, approvedRecords, permittedIds)
-  ?? await runAgent({ question, documentIds: permittedIds });
-```
 
 The planner selects getStatistics, compareYears, document search or clarification.
 Common unambiguous enrollment count questions that match the approved catalog
@@ -72,7 +75,7 @@ record retrieval remain the backend's responsibility.
 Tests run on synthetic data without database or provider calls. They cover
 aggregation, missing values, duplicate cells, comparison, citations and scope.
 Only one real enrollment snapshot has been exercised locally. Year-comparison
-tests use synthetic records. The backend Analytics API integration remains pending.
-The current document tool retrieves three chunks, so exhaustive lists need further
+tests use synthetic records.
+The current document tool retrieves six chunks, so exhaustive lists need further
 retrieval work. Citation validation checks reference consistency, not factual
 entailment of every claim. General table extraction quality requires review.

@@ -1,4 +1,5 @@
 'use client';
+import Image from 'next/image';
 
 import { useApp } from './AppShell';
 
@@ -12,7 +13,7 @@ export default function OriginalPreview({ id, fileType, fileName }: { id: string
   }
 
   if (fileType.startsWith('image/') && fileType !== 'image/tiff') {
-    return <img src={src} alt={fileName} className="max-h-[75vh] w-full rounded-lg border border-slate-200 object-contain dark:border-slate-800" />;
+    return <Image unoptimized width={1200} height={900} src={src} alt={fileName} className="h-auto max-h-[75vh] w-full rounded-lg border border-slate-200 object-contain dark:border-slate-800" />;
   }
 
   return (

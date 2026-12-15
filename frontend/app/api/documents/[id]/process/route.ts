@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
+import { aiConfigured, aiUnavailable } from "@/lib/ai-service";
 import { findAccessibleDocument } from "@/lib/access";
 import { db } from "@/lib/db";
 import { documents } from "@/lib/db/schema";
@@ -11,6 +12,7 @@ import { readStoredFile, startProcessing } from "@/lib/processing";
 export async function POST(_request: Request, ctx: RouteContext<"/api/documents/[id]/process">) {
   const { user, error } = await requireUser();
   if (error) return error;
+  if (!aiConfigured) return NextResponse.json({ error: aiUnavailable }, { status: 503 });
 
   const { id } = await ctx.params;
   const document = await findAccessibleDocument(user, id);

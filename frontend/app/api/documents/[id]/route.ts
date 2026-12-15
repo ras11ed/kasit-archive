@@ -2,7 +2,7 @@ import { NextResponse, connection } from "next/server";
 import { eq } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
-import { findAccessibleDocument } from "@/lib/access";
+import { documentAccess, UUID } from "@/lib/access";
 import { db } from "@/lib/db";
 import { alias } from "drizzle-orm/pg-core";
 import { academicPrograms, documentPrograms, documents, users } from "@/lib/db/schema";
@@ -17,21 +17,24 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
   if (error) return error;
 
   const { id } = await ctx.params;
-  const document = await findAccessibleDocument(user, id);
-  if (!document) return NextResponse.json({ error: "Document not found." }, { status: 404 });
-
-  const programs = await db
-    .select({ id: academicPrograms.id, name: academicPrograms.name })
-    .from(documentPrograms)
-    .innerJoin(academicPrograms, eq(academicPrograms.id, documentPrograms.programId))
-    .where(eq(documentPrograms.documentId, id));
-
-  const [names] = await db
-    .select({ uploadedBy: uploaders.name, reviewedBy: reviewers.name })
+  if (!UUID.test(id)) return NextResponse.json({ error: "Document not found." }, { status: 404 });
+  const rows = await db
+    .select({
+      document: documents,
+      uploadedBy: uploaders.name,
+      reviewedBy: reviewers.name,
+      program: { id: academicPrograms.id, name: academicPrograms.name },
+    })
     .from(documents)
     .innerJoin(uploaders, eq(uploaders.id, documents.uploadedBy))
     .leftJoin(reviewers, eq(reviewers.id, documents.reviewedBy))
-    .where(eq(documents.id, id));
+    .leftJoin(documentPrograms, eq(documentPrograms.documentId, documents.id))
+    .leftJoin(academicPrograms, eq(academicPrograms.id, documentPrograms.programId))
+    .where(documentAccess(user, id));
+
+  if (!rows.length) return NextResponse.json({ error: "Document not found." }, { status: 404 });
+  const { document, uploadedBy, reviewedBy } = rows[0];
+  const programs = rows.flatMap(row => row.program ? [row.program] : []);
 
   return NextResponse.json({
     document: {
@@ -43,7 +46,8 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
       processingError: document.processingError,
       createdAt: document.createdAt,
       reviewedAt: document.reviewedAt,
-      ...names,
+      uploadedBy,
+      reviewedBy,
       programs,
     },
   });

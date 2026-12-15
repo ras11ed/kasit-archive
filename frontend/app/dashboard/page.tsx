@@ -23,16 +23,18 @@ function Dashboard() {
   const [query, setQuery] = useState('');
 
   useEffect(() => {
+    let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const load = () =>
       api<{ documents: DocumentRow[] }>('/api/documents')
         .then(({ documents }) => {
+          if (stopped) return;
           setDocuments(documents);
           if (documents.some((d) => BUSY_STATUSES.includes(d.status))) timer = setTimeout(load, 4000);
         })
         .catch((e) => setError(e.message));
     load();
-    return () => clearTimeout(timer);
+    return () => { stopped = true; clearTimeout(timer); };
   }, []);
 
   const counts = (documents ?? []).reduce<Record<string, number>>((acc, d) => ({ ...acc, [d.status]: (acc[d.status] ?? 0) + 1 }), {});

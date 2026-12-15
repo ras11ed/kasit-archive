@@ -1,5 +1,9 @@
 import { getDocument, version } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
+
+// Resolved as a package because the hosted build moves this code to another folder.
+const pdfjsRoot = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
 
 interface PositionedPdfText {
   text: string;
@@ -26,9 +30,7 @@ export async function extractPdf(data: Uint8Array, documentId: string) {
     data,
     useSystemFonts: true,
     verbosity: 0,
-    standardFontDataUrl: fileURLToPath(
-      new URL("../node_modules/pdfjs-dist/standard_fonts/", import.meta.url)
-    ).replaceAll("\\", "/"),
+    standardFontDataUrl: `${pdfjsRoot.replaceAll("\\", "/")}/standard_fonts/`,
   });
 
   try {

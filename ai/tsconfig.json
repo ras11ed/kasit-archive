@@ -10,5 +10,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["server.ts", "rag/**/*.ts", "analytics/**/*.ts", "analytics/**/*.mts"]
+  "include": ["server.ts", "netlify/server/**/*.ts", "rag/**/*.ts", "analytics/**/*.ts", "analytics/**/*.mts"]
 }

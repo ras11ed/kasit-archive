@@ -8,8 +8,20 @@ export class ApiError extends Error {
   }
 }
 
+// Coalesce concurrent plain GETs only. Never retain responses across requests.
+const pending = new Map<string, Promise<unknown>>();
+
+export function api<T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
+  if (init || typeof window === 'undefined') return request<T>(url, init);
+  const current = pending.get(url);
+  if (current) return current as Promise<T>;
+  const result = request<T>(url).finally(() => pending.delete(url));
+  pending.set(url, result);
+  return result;
+}
+
 /** JSON fetch for this app's API; throws ApiError with the server's message. */
-export async function api<T>(url: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+async function request<T>(url: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, ...rest } = init;
   const response = await fetch(url, {
     ...rest,
@@ -20,7 +32,10 @@ export async function api<T>(url: string, init: RequestInit & { json?: unknown }
   const data = await response.json().catch(() => ({}));
 
   if (response.status === 401) {
-    window.location.href = `/auth/login?returnTo=${encodeURIComponent(location.pathname + location.search)}`;
+    // Auth0 starts a full-page redirect outside Next.js client routing.
+    const login = new URL('/auth/login', location.origin);
+    login.searchParams.set('returnTo', location.pathname + location.search);
+    window.location.replace(login);
   }
   if (!response.ok) throw new ApiError(data?.error || `Request failed (${response.status})`, response.status);
 

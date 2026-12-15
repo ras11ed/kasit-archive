@@ -46,7 +46,11 @@ export async function saveProcessingResult(
   const root = resolve(resultsRoot);
   await mkdir(root, { recursive: true });
 
-  const outputDirectory = resolve(root, `document-${randomUUID()}`);
+  // Keep this name out of the resolve() call: Netlify's bundler reads an inline
+  // `document-${...}` path as the glob document-*, matches document-schemas.ts and
+  // overwrites the compiled server entry with it.
+  const folderName = ["document", randomUUID()].join("-");
+  const outputDirectory = resolve(root, folderName);
   await mkdir(outputDirectory);
 
   const originalPath = resolve(outputDirectory, originalFile);
