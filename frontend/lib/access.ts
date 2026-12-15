@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, exists } from "drizzle-orm";
 
 import type { CurrentUser } from "./auth";
 import { db } from "./db";
@@ -18,6 +18,14 @@ export async function memberProgramIds(user: CurrentUser): Promise<string[] | nu
   return rows.map((row) => row.programId);
 }
 
+export function documentAccess(user: CurrentUser, id: string) {
+  return and(eq(documents.id, id), isAdmin(user) ? undefined : exists(
+    db.select({ id: userPrograms.id }).from(userPrograms)
+      .innerJoin(documentPrograms, eq(documentPrograms.programId, userPrograms.programId))
+      .where(and(eq(userPrograms.userId, user.id), eq(documentPrograms.documentId, id)))
+  ));
+}
+
 /** The document, if it exists and the user may see it. */
 export async function findAccessibleDocument(user: CurrentUser, documentId: string) {
   if (!UUID.test(documentId)) return null;
@@ -25,28 +33,10 @@ export async function findAccessibleDocument(user: CurrentUser, documentId: stri
   const [document] = await db
     .select()
     .from(documents)
-    .where(eq(documents.id, documentId))
+    .where(documentAccess(user, documentId))
     .limit(1);
 
-  if (!document) return null;
-
-  const programIds = await memberProgramIds(user);
-
-  if (programIds === null) return document;
-  if (programIds.length === 0) return null;
-
-  const [link] = await db
-    .select({ id: documentPrograms.id })
-    .from(documentPrograms)
-    .where(
-      and(
-        eq(documentPrograms.documentId, documentId),
-        inArray(documentPrograms.programId, programIds)
-      )
-    )
-    .limit(1);
-
-  return link ? document : null;
+  return document ?? null;
 }
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

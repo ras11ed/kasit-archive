@@ -1,37 +1,43 @@
 import { NextResponse, connection } from "next/server";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
-import { memberProgramIds } from "@/lib/access";
+import { isAdmin } from "@/lib/access";
 import { db } from "@/lib/db";
-import { academicPrograms, departments } from "@/lib/db/schema";
+import { academicPrograms, userPrograms, departments } from "@/lib/db/schema";
 
-// Active programs the current user may upload to (all of them for administrators).
+// Show the catalog separately from upload permissions.
 export async function GET() {
   await connection();
 
   const { user, error } = await requireUser();
   if (error) return error;
 
-  const programIds = await memberProgramIds(user);
-  if (programIds?.length === 0) return NextResponse.json({ programs: [] });
-
   const programs = await db
     .select({
+      assignment: userPrograms.id,
       id: academicPrograms.id,
       name: academicPrograms.name,
       degreeLevel: academicPrograms.degreeLevel,
       department: departments.code,
+      departmentId: departments.id,
+      departmentName: departments.name,
     })
     .from(academicPrograms)
     .innerJoin(departments, eq(departments.id, academicPrograms.departmentId))
+    .leftJoin(userPrograms, and(eq(userPrograms.programId, academicPrograms.id), eq(userPrograms.userId, user.id)))
     .where(
       and(
         eq(academicPrograms.isActive, true),
-        programIds ? inArray(academicPrograms.id, programIds) : undefined
+        eq(departments.isActive, true)
       )
     )
     .orderBy(asc(departments.code), asc(academicPrograms.name));
 
-  return NextResponse.json({ programs });
+  return NextResponse.json({
+    programs: programs.map(({ assignment, ...p }) => ({
+      ...p,
+      canUpload: isAdmin(user) || assignment !== null,
+    })),
+  });
 }

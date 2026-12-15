@@ -69,15 +69,17 @@ function DocumentView({ id, onLoaded }: { id: string; onLoaded: (doc: DocumentDe
   const [pollKey, setPollKey] = useState(0);
 
   const load = useCallback(
-    () =>
-      api<{ document: DocumentDetails }>(`/api/documents/${id}`)
+    (signal: AbortSignal) =>
+      api<{ document: DocumentDetails }>(`/api/documents/${id}`, { signal })
         .then(({ document }) => {
+          if (signal.aborted) return null;
+          setError('');
           setDoc(document);
           onLoaded(document);
           return document;
         })
         .catch((e) => {
-          setError(e.message);
+          if (!signal.aborted) setError(e.message);
           return null;
         }),
     [id, onLoaded]
@@ -86,9 +88,10 @@ function DocumentView({ id, onLoaded }: { id: string; onLoaded: (doc: DocumentDe
   // Poll while the AI service is working on it.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
-    const tick = () => load().then((d) => d && BUSY_STATUSES.includes(d.status) && (timer = setTimeout(tick, 3000)));
+    const controller = new AbortController();
+    const tick = () => load(controller.signal).then((d) => !controller.signal.aborted && d && BUSY_STATUSES.includes(d.status) && (timer = setTimeout(tick, 3000)));
     tick();
-    return () => clearTimeout(timer);
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [load, pollKey]);
 
   const retry = async () => {

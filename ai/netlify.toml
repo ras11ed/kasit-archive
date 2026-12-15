@@ -1,0 +1,14 @@
+[build]
+  command = "npm ci --prefix processing --omit=dev && node prepare-server.mjs && mkdir -p public && echo Fikr > public/index.html"
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[server]
+  path = "/*"
+  size = "small"
+
+[server.scale]
+  min = 0
+  max = 1

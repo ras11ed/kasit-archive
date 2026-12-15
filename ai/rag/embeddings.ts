@@ -8,6 +8,7 @@ function loadModel() {
   return pipeline("feature-extraction", EMBEDDING_MODEL, {
     device: "cpu",
     dtype: "q8",
+    cache_dir: process.env.FIKR_HOSTED === "1" ? "/tmp/models" : undefined,
   });
 }
 

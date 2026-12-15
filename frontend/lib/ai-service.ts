@@ -1,6 +1,7 @@
 import { env } from "./env";
 
-// Client for the local AI service (ai/server.ts): processing, review and RAG.
+export const aiConfigured = Boolean(env.AI_SERVICE_URL && env.AI_SERVICE_TOKEN);
+export const aiUnavailable = "خدمة فِكر غير متصلة حاليًا. AI service is not connected.";
 
 export class AiServiceError extends Error {
   constructor(message: string, readonly status: number) {
@@ -12,6 +13,7 @@ export async function aiService<T = unknown>(
   path: string,
   init: { method?: string; body?: BodyInit; json?: unknown; headers?: Record<string, string> } = {}
 ): Promise<T> {
+  if (!env.AI_SERVICE_URL || !env.AI_SERVICE_TOKEN) throw new AiServiceError(aiUnavailable, 503);
   let response: Response;
 
   try {

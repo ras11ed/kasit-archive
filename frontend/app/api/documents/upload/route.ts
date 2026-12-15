@@ -7,12 +7,15 @@ import {
 import { randomUUID } from "crypto";
 import { eq, and } from "drizzle-orm";
 
+import { isAdmin, UUID } from "@/lib/access";
 import { requireUser } from "@/lib/auth";
+import { aiConfigured, aiUnavailable } from "@/lib/ai-service";
 import { SUPPORTED_EXTENSIONS, startProcessing } from "@/lib/processing";
 import { db } from "@/lib/db";
 import {
   academicPrograms,
   userPrograms,
+  departments,
   documents,
   documentPrograms,
 } from "@/lib/db/schema";
@@ -28,6 +31,7 @@ export async function POST(request: Request) {
     // 1. Authenticate user
     const { user, error } = await requireUser();
     if (error) return error;
+    if (!aiConfigured) return NextResponse.json({ error: aiUnavailable }, { status: 503 });
 
     // 2. Validate request Content-Type
     const contentType = request.headers.get("content-type");
@@ -52,65 +56,30 @@ export async function POST(request: Request) {
       );
     }
 
-    if (typeof programId !== "string" || !programId.trim()) {
-      return NextResponse.json(
-        { error: "Academic program ID is required." },
-        { status: 400 }
-      );
+    const departmentId = formData.get("departmentId");
+    const target = departmentId ?? programId;
+    if ((departmentId !== null && programId !== null) ||
+        typeof target !== "string" || !UUID.test(target)) {
+      return NextResponse.json({ error: "Choose one program or department." }, { status: 400 });
     }
 
-    // 4. Validate program ID format
-    const uuidRegex =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-    if (!uuidRegex.test(programId)) {
-      return NextResponse.json(
-        { error: "Invalid academic program ID." },
-        { status: 400 }
-      );
-    }
-
-    // 5. Check academic program
-    const [program] = await db
-      .select({ id: academicPrograms.id })
+    // Resolve the whole department before checking permissions.
+    const programs = await db
+      .select({ assignment: userPrograms.id, id: academicPrograms.id })
       .from(academicPrograms)
-      .where(
-        and(
-          eq(academicPrograms.id, programId),
-          eq(academicPrograms.isActive, true)
-        )
-      )
-      .limit(1);
+      .innerJoin(departments, eq(departments.id, academicPrograms.departmentId))
+      .leftJoin(userPrograms, and(eq(userPrograms.programId, academicPrograms.id), eq(userPrograms.userId, user.id)))
+      .where(and(
+        eq(departments.isActive, true),
+        eq(academicPrograms.isActive, true),
+        eq(departmentId ? departments.id : academicPrograms.id, target)
+      ));
 
-    if (!program) {
-      return NextResponse.json(
-        { error: "Academic program not found or inactive." },
-        { status: 404 }
-      );
+    if (!programs.length) {
+      return NextResponse.json({ error: "No active programs found." }, { status: 404 });
     }
-
-    // 6. Check user permission
-    if (user.globalRole !== "system_admin") {
-      const [assignment] = await db
-        .select({ id: userPrograms.id })
-        .from(userPrograms)
-        .where(
-          and(
-            eq(userPrograms.userId, user.id),
-            eq(userPrograms.programId, programId)
-          )
-        )
-        .limit(1);
-
-      if (!assignment) {
-        return NextResponse.json(
-          {
-            error:
-              "You are not authorized to upload files to this program.",
-          },
-          { status: 403 }
-        );
-      }
+    if (!isAdmin(user) && programs.some((p) => !p.assignment)) {
+      return NextResponse.json({ error: "Missing upload permission for this destination." }, { status: 403 });
     }
 
     // 7. Validate file
@@ -141,7 +110,7 @@ export async function POST(request: Request) {
 
     // 8. Generate unique storage key
 
-    storageKey = `documents/${programId}/${randomUUID()}${extension}`;
+    storageKey = `documents/${target}/${randomUUID()}${extension}`;
 
     const fileBuffer = Buffer.from(await file.arrayBuffer());
 
@@ -175,11 +144,10 @@ export async function POST(request: Request) {
 
     documentId = newDocument.id;
 
-    // 11. Link document to academic program
-    await db.insert(documentPrograms).values({
-      documentId,
-      programId,
-    });
+    // 11. One document, linked to all selected programs.
+    await db.insert(documentPrograms).values(
+      programs.map((p) => ({ documentId: newDocument.id, programId: p.id }))
+    );
 
     // 12. Start extraction in the background (failures are recorded on the document)
     const uploadedId = documentId;
@@ -199,6 +167,8 @@ export async function POST(request: Request) {
           fileSize: file.size,
           storagePath,
           programId,
+          departmentId,
+          programIds: programs.map((p) => p.id),
         },
       },
       { status: 201 }

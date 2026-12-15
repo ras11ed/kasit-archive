@@ -1,4 +1,5 @@
 'use client';
+import Image from 'next/image';
 import { useState } from 'react';
 import Link from 'next/link';
 
@@ -111,7 +112,7 @@ export default function LandingView() {
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             boxShadow: '0 2px 6px rgba(0,0,0,0.04)'
           }}>
-            <img src="/uj-logo.png.jfif" alt="UJ" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            <Image width={42} height={42} src="/uj-logo.png.jfif" alt="UJ" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
           </div>
           <div>
             <span style={{ fontSize: '16px', fontWeight: '800', color: styleConfig.textPrimary, display: 'block', letterSpacing: '-0.3px' }}>
@@ -211,7 +212,7 @@ export default function LandingView() {
           }}>
             
             <div style={{ textAlign: 'center', marginBottom: '16px' }}>
-              <img src="/uj-logo.png.jfif" alt="UJ" style={{ width: '42px', marginBottom: '6px' }} />
+              <Image width={42} height={42} src="/uj-logo.png.jfif" alt="UJ" style={{ width: '42px', height: 'auto', marginBottom: '6px' }} />
               <h2 style={{ fontSize: '16px', fontWeight: '800', color: styleConfig.textPrimary, margin: 0 }}>
                 {isRtl ? 'بوابة تسجيل الدخول الموحدة' : 'Portal Login'}
               </h2>

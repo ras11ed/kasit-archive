@@ -1,10 +1,10 @@
 'use client';
+import Image from 'next/image';
 
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-import KasitArchiveAssistant from './KasitArchiveAssistant';
 import { api } from './ui';
 
 export interface Me {
@@ -68,7 +68,10 @@ export default function AppShell({
   const t = useCallback((ar: string, en: string) => (lang === 'ar' ? ar : en), [lang]);
   const isAdmin = me?.user.globalRole === 'system_admin';
 
+  const chat = pathname === '/chat';
+  const chatLink = assistantDocument ? `/chat?docId=${assistantDocument.id}` : '/chat';
   const nav = [
+    { href: '/chat', label: t('فِكر', 'Fikr') },
     { href: '/dashboard', label: t('المستندات', 'Documents') },
     { href: '/upload', label: t('رفع مستند', 'Upload') },
     { href: '/ocr-review', label: t('المراجعة', 'Review') },
@@ -80,18 +83,18 @@ export default function AppShell({
 
   return (
     <Context.Provider value={{ lang, t, me, isAdmin }}>
-      <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <div className={`${chat ? 'h-dvh overflow-hidden' : 'min-h-screen'} flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100`}>
         <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-3 px-6 py-3">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:px-6 sm:py-3">
             <Link href="/dashboard" className="flex items-center gap-3">
-              <img src="/uj-logo.png.jfif" alt="UJ" className="h-9 w-9 rounded-lg border border-slate-300 bg-white object-contain p-0.5" />
+              <Image width={42} height={42} src="/uj-logo.png.jfif" alt="UJ" className="h-9 w-9 rounded-lg border border-slate-300 bg-white object-contain p-0.5" />
               <span className="leading-tight">
                 <span className="block text-sm font-extrabold tracking-tight">KASIT ARCHIVE</span>
                 <span className="text-[11px] font-bold text-blue-600">{t('الجامعة الأردنية', 'The University of Jordan')}</span>
               </span>
             </Link>
 
-            <nav className="flex flex-1 flex-wrap gap-1">
+            <nav className="order-last flex w-full gap-1 overflow-x-auto whitespace-nowrap lg:order-none lg:w-auto lg:flex-1">
               {nav.map((item) => (
                 <Link
                   key={item.href}
@@ -107,8 +110,8 @@ export default function AppShell({
               ))}
             </nav>
 
-            <div className="flex items-center gap-2 text-xs font-bold">
-              {me && <span className="text-slate-500 dark:text-slate-400">{me.user.name}</span>}
+            <div className="ms-auto flex items-center gap-1 text-xs font-bold">
+              {me && <span className="hidden max-w-40 truncate text-slate-500 xl:block dark:text-slate-400">{me.user.name}</span>}
               <button onClick={() => toggle('theme')} className="rounded-lg border border-slate-300 px-2.5 py-1.5 dark:border-slate-700">
                 {dark ? t('فاتح', 'Light') : t('داكن', 'Dark')}
               </button>
@@ -122,9 +125,13 @@ export default function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-8">{children}</main>
+        <main className={chat ? 'min-h-0 flex-1' : 'mx-auto w-full max-w-7xl flex-1 px-6 py-8'}>{children}</main>
 
-        <KasitArchiveAssistant document={assistantDocument ?? null} />
+        {!chat && (
+          <Link href={chatLink} className="fixed bottom-5 end-5 z-50 rounded-full bg-blue-600 px-5 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-blue-700">
+            ✦ {t('فِكر', 'Fikr')}
+          </Link>
+        )}
       </div>
     </Context.Provider>
   );
