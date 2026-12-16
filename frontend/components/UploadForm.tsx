@@ -335,6 +335,14 @@ export default function UploadForm({
               "Optional metadata · check filename suggestions",
             )}
           </legend>
+          {fields.type === "إحصاءات الطلبة" && (
+            <p className="col-span-full text-sm text-amber-700 dark:text-amber-300">
+              {t(
+                "تحقّق من فترة الإحصاء قبل إدخال السنة. تاريخ الطباعة واسم الملف قد يختلفان عنها.",
+                "Verify the reporting period before entering the year. File names and print dates can differ.",
+              )}
+            </p>
+          )}
           {Object.entries({
             type: t("نوع المستند", "Document type"),
             year: t("العام 2026-2027", "Year 2026-2027"),

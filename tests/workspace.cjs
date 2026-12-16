@@ -63,6 +63,38 @@ const frontendRequire = require("node:module").createRequire(
   stub["@/lib/access"] = load("lib/access");
   stub["./access"] = stub["@/lib/access"];
   stub["@/lib/workspace"] = load("lib/workspace");
+  const { placement, courseFollowUp, supportingEvidence } = load(
+    "lib/quality-templates",
+  );
+  assert.deepEqual(
+    placement.map((x) => x.items.length),
+    [3, 6, 5, 4, 6],
+  );
+  assert.equal(new Set(placement.flatMap((x) => x.items)).size, 24);
+  assert.equal(courseFollowUp.items.length, 2);
+  assert.equal(supportingEvidence.length, 4);
+  const { suggestions } = stub["@/lib/workspace"];
+  assert.equal(suggestions("قرار التسكين.pdf").type, "قرار تسكين مؤهل");
+  assert.equal(
+    suggestions("قرار تعديل نسب الادماج.pdf").type,
+    "قرار تعديل نسب الإدماج",
+  );
+  assert.equal(
+    suggestions("اعتماد الرؤية والرسالة.pdf").type,
+    "اعتماد الرؤية والرسالة والقيم والغايات",
+  );
+  assert.deepEqual(
+    suggestions(
+      "أسماء الخبراء المنوي استضافتهم بكلية الملك عبدالله الثاني.pdf",
+    ),
+    { type: "استضافة خبراء", year: "", term: "" },
+  );
+  assert.deepEqual(suggestions("أعداد طلبة الكلية 2024-2025.pdf"), {
+    type: "إحصاءات الطلبة",
+    year: "",
+    term: "",
+  });
+  assert.equal(suggestions("خطة الفصل الثاني 2024-2025.pdf").term, "2");
   stub["@/lib/workspace-db"] = load("lib/workspace-db");
   stub["@/lib/file-info"] = load("lib/file-info");
   const route = (n) => load("app/api/" + n + "/route");

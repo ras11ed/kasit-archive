@@ -1,4 +1,9 @@
 "use client";
+import {
+  placement,
+  courseFollowUp,
+  supportingEvidence,
+} from "@/lib/quality-templates";
 import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -1205,6 +1210,14 @@ function Editor({
   );
   const manage = programs.some((p) => p.id === program && p.manage);
   const [check, setCheck] = useState("");
+  const [title, setTitle] = useState(item?.title ?? form.title ?? "");
+  const [notes, setNotes] = useState(item?.description ?? "");
+  const [choice, setChoice] = useState("");
+  const presets =
+    kind === "course"
+      ? [courseFollowUp]
+      : [...placement, ...supportingEvidence];
+  const preset = choice === "" ? undefined : presets[Number(choice)];
   return (
     <form
       onSubmit={save}
@@ -1262,6 +1275,91 @@ function Editor({
           </div>
         </>
       )}
+      {!item && (kind === "course" || kind === "standard") && (
+        <section className="col-span-full grid gap-3 rounded-xl border border-blue-300 bg-blue-500/5 p-4">
+          <label className="font-bold">
+            {t("قوالب مستندات الكلية", "Faculty document templates")}
+            <select
+              className={inputClass}
+              value={choice}
+              onChange={(e) => setChoice(e.target.value)}
+            >
+              <option value="">
+                {t("اختر قالبًا إن رغبت", "Choose a template (optional)")}
+              </option>
+              <optgroup
+                label={t(
+                  "تسكين بكالوريوس الأمن السيبراني",
+                  "Cybersecurity BSc placement",
+                )}
+              >
+                {presets.slice(0, placement.length).map((p, i) => (
+                  <option key={i} value={i}>
+                    {p.title}
+                  </option>
+                ))}
+              </optgroup>
+              {kind === "standard" && (
+                <optgroup
+                  label={t(
+                    "تصنيفات أدلة مقترحة",
+                    "Suggested evidence categories",
+                  )}
+                >
+                  {supportingEvidence.map((p, i) => (
+                    <option key={p.title} value={i + placement.length}>
+                      {p.title}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
+          <p className={muted}>
+            {t(
+              "راجع انطباق البنود على البرنامج المختار. القالب لا يرفق مستندًا ولا يمنح اعتمادًا.",
+              "Check applicability to this program. Templates do not attach files or certify compliance.",
+            )}
+          </p>
+          {preset && (
+            <>
+              <p dir="rtl">{preset.note}</p>
+              <ul dir="rtl" className="list-inside list-disc">
+                {preset.items.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className={small + " justify-self-start"}
+                onClick={() => {
+                  if (kind === "standard" && !title.trim())
+                    setTitle(preset.title);
+                  setNotes((old) =>
+                    old.includes(preset.note)
+                      ? old
+                      : [old, preset.note].filter(Boolean).join("\n"),
+                  );
+                  setCheck((old) =>
+                    [
+                      ...new Set([
+                        ...old
+                          .split("\n")
+                          .map((x) => x.trim())
+                          .filter(Boolean),
+                        ...preset.items,
+                      ]),
+                    ].join("\n"),
+                  );
+                  setChoice("");
+                }}
+              >
+                {t("إضافة البنود والمصدر", "Add items and source")}
+              </button>
+            </>
+          )}
+        </section>
+      )}
       <label className="col-span-full">
         {t("العنوان", "Title")}
         <input
@@ -1269,7 +1367,8 @@ function Editor({
           name="title"
           required
           maxLength={300}
-          defaultValue={item?.title ?? form.title}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
         />
       </label>
       <label>
@@ -1337,7 +1436,8 @@ function Editor({
           className={inputClass}
           name="description"
           maxLength={5000}
-          defaultValue={item?.description}
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
         />
       </label>
       {!item && (kind === "course" || kind === "standard") && (
