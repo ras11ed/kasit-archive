@@ -1,5 +1,5 @@
 import LandingView from "@/components/LandingView";
-import { syncUser } from "@/lib/sync-user";
+import { AccountError, syncUser } from "@/lib/sync-user";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -26,28 +26,24 @@ async function HomeContent() {
   try {
     user = await syncUser();
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message === "ACCOUNT_DISABLED"
-    ) {
+    if (error instanceof AccountError) {
       return (
         <main className="flex min-h-screen flex-col items-center justify-center gap-4">
           <h1 className="text-3xl font-bold">KASIT Archive</h1>
 
           <h2 className="text-xl font-semibold text-red-600">
-            Account Disabled
+            الوصول غير متاح
           </h2>
 
           <p>
-            Your account has been disabled. Please contact the system
-            administrator.
+            {error.message}
           </p>
 
           <a
             href="/auth/logout"
             className="rounded-lg bg-gray-700 px-6 py-3 text-white"
           >
-            Logout
+            تسجيل الخروج / Logout
           </a>
         </main>
       );

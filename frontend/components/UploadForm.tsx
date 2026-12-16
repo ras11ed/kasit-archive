@@ -15,7 +15,7 @@ interface Program {
   canUpload: boolean;
 }
 
-const departmentNames: Record<string, string> = {
+export const departmentNames: Record<string, string> = {
   CS: 'علم الحاسوب',
   CIS: 'نظم المعلومات الحاسوبية',
   IT: 'تكنولوجيا المعلومات',
@@ -25,7 +25,8 @@ const departmentNames: Record<string, string> = {
 const ACCEPT = '.pdf,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.gif';
 const MAX_BYTES = 30 * 1024 * 1024;
 
-export default function UploadForm({ initialFile, onUploaded, onBusy }: {
+export default function UploadForm({ initialFile, onUploaded, onBusy, initialFolder }: {
+  initialFolder?: string;
   initialFile?: File;
   onUploaded: (id: string, name: string, destination: string) => void;
   onBusy?: (busy: boolean) => void;
@@ -40,13 +41,23 @@ export default function UploadForm({ initialFile, onUploaded, onBusy }: {
 
   useEffect(() => {
     api<{ programs: Program[] }>('/api/programs')
-      .then(({ programs }) => setPrograms(programs))
+      .then(({ programs }) => {
+        setPrograms(programs);
+        const target = programs.find(p => p.canUpload && (p.id === initialFolder || p.departmentId === initialFolder));
+        if (!target) return;
+        setDepartmentId(target.departmentId);
+        if (target.id === initialFolder) setProgramId(target.id);
+        else if (programs.every(p => p.departmentId !== initialFolder || p.canUpload)) setProgramId('all');
+      })
       .catch((e) => setError(e.message));
-  }, []);
+  }, [initialFolder]);
 
   const departments = [...new Map(programs?.map(p => [p.departmentId, p])).values()];
-  const choices = programs?.filter(p => p.departmentId === departmentId) ?? [];
-  const whole = programId === 'all';
+  const allDepartments = departmentId === 'all';
+  const allLabel = t('جميع الأقسام', 'All departments');
+  const canUploadToAll = !!programs?.length && programs.every(p => p.canUpload);
+  const choices = programs?.filter(p => allDepartments || p.departmentId === departmentId) ?? [];
+  const whole = allDepartments || programId === 'all';
   const allowed = whole
     ? choices.length > 0 && choices.every(p => p.canUpload)
     : choices.some(p => p.id === programId && p.canUpload);
@@ -70,7 +81,7 @@ export default function UploadForm({ initialFile, onUploaded, onBusy }: {
 
     try {
       const { document } = await api<{ document: { id: string } }>('/api/documents/upload', { method: 'POST', body: form });
-      const destination = whole
+      const destination = allDepartments ? allLabel : whole
         ? choices[0].department + ' · ' + t('القسم كاملًا', 'Entire department')
         : choices.find(p => p.id === programId)!.name;
       onUploaded(document.id, file.name, destination);
@@ -94,6 +105,7 @@ export default function UploadForm({ initialFile, onUploaded, onBusy }: {
             setError('');
           }}>
           <option value="">{programs === null ? t('جاري التحميل…', 'Loading…') : t('اختر القسم', 'Select a department')}</option>
+          <option value="all" disabled={!canUploadToAll}>{allLabel}</option>
           {departments.map(d => (
             <option key={d.departmentId} value={d.departmentId}>
               {t(departmentNames[d.department] ?? d.departmentName, d.departmentName)} ({d.department})
@@ -102,6 +114,14 @@ export default function UploadForm({ initialFile, onUploaded, onBusy }: {
         </select>
       </label>
 
+      {allDepartments ? (
+        <Notice tone="info">
+          {t(
+            `سيُحفظ الملف مرة واحدة ويُتاح لجميع البرامج النشطة وقت الرفع (عدد الأقسام ${departments.length}، عدد البرامج ${choices.length}).`,
+            `One shared file will be available to all ${choices.length} active programs across ${departments.length} departments at upload time.`
+          )}
+        </Notice>
+      ) : (
       <label className="block">
         <span className="mb-1 block text-xs font-bold text-slate-500">{t('حفظ المستند ضمن', 'Save document to')}</span>
         <select className={inputClass} required disabled={!departmentId || uploading}
@@ -117,12 +137,13 @@ export default function UploadForm({ initialFile, onUploaded, onBusy }: {
           </optgroup>
         </select>
       </label>
-      {whole && (
+      )}
+      {whole && !allDepartments && (
         <Notice tone="info">
           {t('سيُتاح الملف لجميع تخصصات القسم النشطة وقت الرفع.', 'All currently active programs in this department will have access.')}
         </Notice>
       )}
-      {programs && (!programs.some(p => p.canUpload) || choices.some(p => !p.canUpload)) && (
+      {programs && (!departmentId && !canUploadToAll || choices.some(p => !p.canUpload)) && (
         <Notice tone="info">
           {t('لرفع الملفات إلى الخيارات المعطّلة، تواصل مع مدير النظام لتفعيل الصلاحيات.', 'Contact your administrator for access to disabled destinations.')}
         </Notice>

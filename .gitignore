@@ -26,6 +26,8 @@ ai/results/
 # IDE
 .vscode/
 .idea/
+/.mcp.json
+/fikr-fix.patch
 
 # OS
 .DS_Store

@@ -174,7 +174,7 @@ function Review({ docId }: { docId: string | null }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api<{ documents: PendingDocument[] }>('/api/documents?status=pending_review')
+    api<{ documents: PendingDocument[] }>('/api/documents?status=pending_review&view=review')
       .then(({ documents }) => {
         setPending(documents);
         if (!docId && documents[0]) router.replace(`/ocr-review?docId=${documents[0].id}`);

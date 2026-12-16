@@ -31,6 +31,9 @@ async function request<T>(url: string, init: RequestInit & { json?: unknown } = 
   });
   const data = await response.json().catch(() => ({}));
 
+  if (response.status === 403 && data.accountBlocked && location.pathname !== '/') {
+    window.location.replace(new URL('/', location.origin));
+  }
   if (response.status === 401) {
     // Auth0 starts a full-page redirect outside Next.js client routing.
     const login = new URL('/auth/login', location.origin);

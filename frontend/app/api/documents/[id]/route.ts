@@ -2,7 +2,7 @@ import { NextResponse, connection } from "next/server";
 import { eq } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
-import { documentAccess, UUID } from "@/lib/access";
+import { documentAccess, UUID, reviewAccess } from "@/lib/access";
 import { db } from "@/lib/db";
 import { alias } from "drizzle-orm/pg-core";
 import { academicPrograms, documentPrograms, documents, users } from "@/lib/db/schema";
@@ -21,6 +21,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
   const rows = await db
     .select({
       document: documents,
+      canReview: reviewAccess(user),
       uploadedBy: uploaders.name,
       reviewedBy: reviewers.name,
       program: { id: academicPrograms.id, name: academicPrograms.name },
@@ -39,6 +40,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
   return NextResponse.json({
     document: {
       id: document.id,
+      canReview: rows[0].canReview,
       fileName: document.fileName,
       fileType: document.fileType,
       fileSize: document.fileSize,

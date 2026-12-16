@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { syncUser } from "./sync-user";
+import { AccountError, syncUser } from "./sync-user";
 
 export type CurrentUser = NonNullable<Awaited<ReturnType<typeof syncUser>>>;
 
@@ -20,8 +20,8 @@ export async function requireUser(
   try {
     user = await syncUser();
   } catch (error) {
-    if (error instanceof Error && error.message === "ACCOUNT_DISABLED") {
-      return { error: NextResponse.json({ error: "Your account is disabled." }, { status: 403 }) };
+    if (error instanceof AccountError) {
+      return { error: NextResponse.json({ error: error.message, accountBlocked: true }, { status: 403 }) };
     }
 
     throw error;

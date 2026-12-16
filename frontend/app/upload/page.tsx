@@ -1,7 +1,8 @@
 'use client';
 
 import UploadForm from '@/components/UploadForm';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense } from 'react';
 
 import AppShell, { useApp } from '@/components/AppShell';
 import { Card } from '@/components/ui';
@@ -9,6 +10,7 @@ import { Card } from '@/components/ui';
 function Upload() {
   const { t } = useApp();
   const router = useRouter();
+  const folder = useSearchParams().get('folder') ?? undefined;
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
@@ -22,7 +24,7 @@ function Upload() {
       </div>
 
       <Card>
-        <UploadForm onUploaded={id => router.push(`/document?docId=${id}`)} />
+        <UploadForm key={folder} initialFolder={folder} onUploaded={id => router.push(`/document?docId=${id}`)} />
       </Card>
     </div>
   );
@@ -31,7 +33,7 @@ function Upload() {
 export default function UploadPage() {
   return (
     <AppShell>
-      <Upload />
+      <Suspense><Upload /></Suspense>
     </AppShell>
   );
 }

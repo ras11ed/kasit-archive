@@ -21,7 +21,7 @@ interface AppContext {
 
 // Preferences saved in localStorage, shared by every component that reads them.
 const listeners = new Set<() => void>();
-function usePreference<T extends string>(key: string, fallback: T): [T, (value: T) => void] {
+export function usePreference<T extends string>(key: string, fallback: T): [T, (value: T) => void] {
   const value = useSyncExternalStore(
     (onChange) => {
       listeners.add(onChange);
@@ -74,7 +74,8 @@ export default function AppShell({
     { href: '/chat', label: t('فِكر', 'Fikr') },
     { href: '/dashboard', label: t('المستندات', 'Documents') },
     { href: '/upload', label: t('رفع مستند', 'Upload') },
-    { href: '/ocr-review', label: t('المراجعة', 'Review') },
+    ...(isAdmin || me?.programs.some(p => p.role === 'department_head')
+      ? [{ href: '/ocr-review', label: t('المراجعة', 'Review') }] : []),
     ...(isAdmin ? [{ href: '/admin', label: t('الإدارة', 'Admin') }] : []),
   ];
 
@@ -94,12 +95,12 @@ export default function AppShell({
               </span>
             </Link>
 
-            <nav className="order-last flex w-full gap-1 overflow-x-auto whitespace-nowrap lg:order-none lg:w-auto lg:flex-1">
+            <nav className="order-last flex w-full gap-1 overflow-x-auto whitespace-nowrap max-sm:justify-between lg:order-none lg:w-auto lg:flex-1">
               {nav.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`rounded-lg px-3 py-1.5 text-sm font-bold ${
+                  className={`rounded-lg px-3 py-1.5 text-sm font-bold max-sm:px-1.5 max-sm:text-xs ${
                     pathname === item.href
                       ? 'bg-blue-600 text-white'
                       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -125,9 +126,9 @@ export default function AppShell({
           </div>
         </header>
 
-        <main className={chat ? 'min-h-0 flex-1' : 'mx-auto w-full max-w-7xl flex-1 px-6 py-8'}>{children}</main>
+        <main className={chat ? 'min-h-0 flex-1' : pathname === '/dashboard' ? 'mx-auto w-full max-w-[1500px] flex-1 p-3 sm:p-6' : 'mx-auto w-full max-w-7xl flex-1 px-6 py-8'}>{children}</main>
 
-        {!chat && (
+        {!chat && pathname !== '/dashboard' && (
           <Link href={chatLink} className="fixed bottom-5 end-5 z-50 rounded-full bg-blue-600 px-5 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-blue-700">
             ✦ {t('فِكر', 'Fikr')}
           </Link>

@@ -2,7 +2,7 @@ import { NextResponse, connection } from "next/server";
 import { eq } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
-import { findAccessibleDocument } from "@/lib/access";
+import { findAccessibleDocument, reviewAccess } from "@/lib/access";
 import { aiService, AiServiceError } from "@/lib/ai-service";
 import { db } from "@/lib/db";
 import { documents } from "@/lib/db/schema";
@@ -13,6 +13,13 @@ function failure(error: unknown) {
   }
   throw error;
 }
+
+async function allowedToReview(user: Parameters<typeof reviewAccess>[0], id: string) {
+  const [row] = await db.select({ allowed: reviewAccess(user) }).from(documents).where(eq(documents.id, id));
+  return row?.allowed === true;
+}
+
+const forbidden = () => NextResponse.json({ error: "Department head or administrator required." }, { status: 403 });
 
 // Extracted content units awaiting human review.
 export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[id]/review">) {
@@ -25,6 +32,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
   const document = await findAccessibleDocument(user, id);
   if (!document) return NextResponse.json({ error: "Document not found." }, { status: 404 });
 
+  if (document.status !== "indexed" && !(await allowedToReview(user, id))) return forbidden();
   try {
     return NextResponse.json(await aiService(`/documents/${id}/review`));
   } catch (err) {
@@ -41,6 +49,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/documents/[
   const document = await findAccessibleDocument(user, id);
   if (!document) return NextResponse.json({ error: "Document not found." }, { status: 404 });
 
+  if (!(await allowedToReview(user, id))) return forbidden();
   if (document.status !== "pending_review") {
     return NextResponse.json({ error: "This document is not awaiting review." }, { status: 409 });
   }

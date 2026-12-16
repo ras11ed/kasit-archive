@@ -57,13 +57,14 @@ export async function POST(request: Request) {
     }
 
     const departmentId = formData.get("departmentId");
+    const allDepartments = departmentId === "all";
     const target = departmentId ?? programId;
-    if ((departmentId !== null && programId !== null) ||
-        typeof target !== "string" || !UUID.test(target)) {
-      return NextResponse.json({ error: "Choose one program or department." }, { status: 400 });
+    if (formData.getAll("departmentId").length + formData.getAll("programId").length !== 1 ||
+        typeof target !== "string" || (!allDepartments && !UUID.test(target))) {
+      return NextResponse.json({ error: "Choose exactly one upload destination." }, { status: 400 });
     }
 
-    // Resolve the whole department before checking permissions.
+    // Resolve every active destination before checking access to the full set.
     const programs = await db
       .select({ assignment: userPrograms.id, id: academicPrograms.id })
       .from(academicPrograms)
@@ -72,7 +73,7 @@ export async function POST(request: Request) {
       .where(and(
         eq(departments.isActive, true),
         eq(academicPrograms.isActive, true),
-        eq(departmentId ? departments.id : academicPrograms.id, target)
+        allDepartments ? undefined : eq(departmentId ? departments.id : academicPrograms.id, target)
       ));
 
     if (!programs.length) {

@@ -45,6 +45,7 @@ export function AttachmentCard({ item, ask, disabled }: {
   disabled: boolean;
 }) {
   const { t, lang } = useApp();
+  const [canReview, setCanReview] = useState(false);
   const [status, setStatus] = useState<DocumentStatus>('uploaded');
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -58,8 +59,9 @@ export function AttachmentCard({ item, ask, disabled }: {
       pending = true;
       clearTimeout(timer);
       try {
-        const { document } = await api<{ document: { status: DocumentStatus } }>('/api/documents/' + item.id);
+        const { document } = await api<{ document: { status: DocumentStatus; canReview: boolean } }>('/api/documents/' + item.id);
         if (stopped) return;
+        setCanReview(document.canReview);
         setStatus(document.status);
         setError(false);
         if (document.status !== 'indexed' && document.status !== 'failed') {
@@ -90,7 +92,7 @@ export function AttachmentCard({ item, ask, disabled }: {
       <div className="flex flex-wrap gap-4 font-bold text-blue-600 dark:text-blue-300">
         <a target="_blank" rel="noopener" href={`/document?docId=${item.id}`}>{status === 'failed' ? t('عرض الخطأ وإعادة المحاولة', 'Inspect and retry') : t('فتح المستند', 'Open document')} ↗</a>
         {error ? <button onClick={() => setAttempt(a => a + 1)}>{t('تعذّر تحديث الحالة، أعد المحاولة', 'Status unavailable. Retry')}</button>
-          : status === 'pending_review' ? <a target="_blank" rel="noopener" href={`/ocr-review?docId=${item.id}`}>{t('مراجعة النص واعتماده', 'Review and approve')} ↗</a>
+          : canReview && status === 'pending_review' ? <a target="_blank" rel="noopener" href={`/ocr-review?docId=${item.id}`}>{t('مراجعة النص واعتماده', 'Review and approve')} ↗</a>
           : status === 'indexed' && <button disabled={disabled} onClick={ask}>{t('اسأل عن الملف', 'Ask about this file')}</button>}
       </div>
     </article>

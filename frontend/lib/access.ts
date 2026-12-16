@@ -1,4 +1,4 @@
-import { and, eq, exists } from "drizzle-orm";
+import { and, eq, exists, sql } from "drizzle-orm";
 
 import type { CurrentUser } from "./auth";
 import { db } from "./db";
@@ -24,6 +24,17 @@ export function documentAccess(user: CurrentUser, id: string) {
       .innerJoin(documentPrograms, eq(documentPrograms.programId, userPrograms.programId))
       .where(and(eq(userPrograms.userId, user.id), eq(documentPrograms.documentId, id)))
   ));
+}
+
+// A shared document can be approved by a head of any linked program.
+export function reviewAccess(user: CurrentUser) {
+  if (isAdmin(user)) return sql<boolean>`true`;
+  return sql<boolean>`exists (
+    select 1 from document_programs dp
+    join user_programs up on up.program_id = dp.program_id
+    where dp.document_id = documents.id
+      and up.user_id = ${user.id} and up.role = 'department_head'
+  )`;
 }
 
 /** The document, if it exists and the user may see it. */

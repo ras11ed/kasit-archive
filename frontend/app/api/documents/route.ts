@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { requireUser } from "@/lib/auth";
-import { isAdmin, UUID } from "@/lib/access";
+import { isAdmin, UUID, reviewAccess } from "@/lib/access";
 import { db } from "@/lib/db";
 import {
   academicPrograms,
@@ -37,6 +37,7 @@ export async function GET(request: Request) {
   if (!isAdmin(user)) filters.push(inArray(documentPrograms.programId,
     db.select({ id: userPrograms.programId }).from(userPrograms).where(eq(userPrograms.userId, user.id))
   ));
+  if (params.get("view") === "review") filters.push(reviewAccess(user));
   if (programId) filters.push(eq(documentPrograms.programId, programId));
   if (status && (documentStatusEnum.enumValues as readonly string[]).includes(status)) {
     filters.push(eq(documents.status, status as Status));
@@ -58,12 +59,14 @@ export async function GET(request: Request) {
     .select({
       id: documents.id,
       fileName: documents.fileName,
+      canReview: reviewAccess(user),
       fileType: documents.fileType,
       fileSize: documents.fileSize,
       status: documents.status,
       processingError: documents.processingError,
       createdAt: documents.createdAt,
       reviewedAt: documents.reviewedAt,
+      programIds: sql<string[]>`json_agg(${academicPrograms.id})`,
       programId: sql<string | null>`CASE WHEN count(*) = 1 THEN (array_agg(${academicPrograms.id}))[1] END`,
       programName: sql<string>`string_agg(${academicPrograms.name}, ' · ' ORDER BY ${academicPrograms.name})`,
       uploadedBy: users.name,

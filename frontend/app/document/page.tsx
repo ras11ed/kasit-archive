@@ -21,6 +21,7 @@ import {
 
 export interface DocumentDetails {
   id: string;
+  canReview: boolean;
   fileName: string;
   fileType: string;
   fileSize: number;
@@ -147,7 +148,7 @@ function DocumentView({ id, onLoaded }: { id: string; onLoaded: (doc: DocumentDe
             </Notice>
           )}
 
-          {doc.status === 'pending_review' && (
+          {doc.canReview && doc.status === 'pending_review' && (
             <Link href={`/ocr-review?docId=${doc.id}`} className={`${buttonClass} w-full`}>
               {t('مراجعة النص المستخرج واعتماده', 'Review and approve extracted text')}
             </Link>

@@ -231,9 +231,11 @@ export default function LandingView() {
               {isRtl ? 'تسجيل الدخول للنظام ←' : 'Sign In to System →'}
             </a>
 
+
+            <a href="/auth/login?screen_hint=signup" className="mt-3 block text-center text-sm font-bold text-blue-600">{isRtl ? 'تفعيل حساب جديد' : 'Activate a new account'}</a>
             <div style={{ textAlign: 'center', marginTop: '12px' }}>
               <span style={{ fontSize: '10px', color: styleConfig.textSecondary, fontWeight: '700' }}>
-                {isRtl ? 'يتم تحديد الصلاحيات تلقائياً حسب حسابك الجامعي' : 'Permissions are assigned automatically per your account'}
+                {isRtl ? 'استخدم البريد المسجّل لدى المدير، ثم أكّده وسجّل الدخول.' : 'Use the email registered by your administrator, verify it, then sign in.'}
               </span>
             </div>
 
