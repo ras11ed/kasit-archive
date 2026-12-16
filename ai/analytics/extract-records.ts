@@ -223,10 +223,77 @@ function consistent(cells: Cell[]) {
   return true;
 }
 
+// UJ REG_STAT04 exports can place department labels outside the grid. Only
+// accept the complete KASIT layout, with every subtotal checked against its
+// majors and the final college total checked across both pages.
+function registrationReport(tables: readonly StatisticsTable[]) {
+  const result = new Map<StatisticsTable, Cell[]>();
+  const pages = tables.filter(t => /\bREG_STAT04\b/.test(clean(t.text))).sort((a,b) => a.page - b.page);
+  if (pages.length !== 2 || pages[0].documentId !== pages[1].documentId) return result;
+  const names = [['علم الحاسوب', 'أنظمة المعلومات الحاسوبية', 'تكنولوجيا المعلومات'], ['الذكاء الاصطناعي']];
+  const totals = [0, 0, 0];
+  const period = periodOf([pages.map(t => t.text).join(' ')]);
+  if (!period) return result;
+  for (const [p, table] of pages.entries()) {
+    const text = normalize(table.text);
+    const grid = table.grid.map(row => row.map(clean));
+    if (table.page !== p + 1 || !table.approved || periodOf([text])?.snapshot !== period.snapshot ||
+        !text.includes('الطلبه المسجلين') || !text.includes('كليه الملك عبدالله الثاني لتكنولوجيا المعلومات') ||
+        text.split('مجموع القسم').length !== names[p].length + 1 ||
+        !grid.length || grid.some(row => row.length !== 20) || grid[0][0] !== 'مج') return;
+    const cells: Cell[] = [];
+    let row = 1;
+    const separator = () => grid[row]?.slice(0, 19).every(value => !value);
+    const triple = () => {
+      const values: number[] = [];
+      for (const gender of ['male', 'female', 'total']) {
+        const line = grid[row++];
+        if (!line || genderOf(line[18].replace(/\s/g, '')) !== gender) return;
+        const n = parseCount(line[0]);
+        if (n == null) return;
+        values.push(n);
+      }
+      if (values[0] + values[1] === values[2]) return values;
+    };
+    for (const department of names[p]) {
+      if (!separator()) return;
+      const label = grid[row++][19];
+      if (label ? normalize(label) !== normalize(department) : !text.includes(normalize(department))) return;
+      const sum = [0, 0, 0];
+      let majors = 0;
+      while (grid[row]?.[19]) {
+        const counts = triple();
+        if (!counts) return;
+        counts.forEach((n, i) => sum[i] += n);
+        majors++;
+      }
+      if (!majors || !separator()) return;
+      row++;
+      const subtotal = triple();
+      if (!subtotal || subtotal.some((n, i) => n !== sum[i])) return;
+      subtotal.forEach((n, i) => totals[i] += n);
+      (['male', 'female'] as const).forEach((gender, i) => cells.push({
+        department, degree: 'all', gender, value: subtotal[i], row: row - 2 + i, column: 1,
+      }));
+    }
+    if (p === 1) {
+      if (!text.includes('مجموع الكليه') || !separator()) return;
+      row++;
+      const college = triple();
+      if (!college || college.some((n, i) => n !== totals[i])) return;
+    }
+    if (row !== grid.length) return;
+    result.set(table, cells);
+  }
+  return result;
+}
+
 export function extractMetricRecords(tables: readonly StatisticsTable[]): MetricRecord[] {
   const records = new Map<string, MetricRecord | null>();
+  const report = registrationReport(tables);
   for (const table of tables) {
-    const read = readCells(table);
+    const cells = report?.get(table);
+    const read = cells ? { cells, titles: [table.text], headers: [] } : readCells(table);
     if (!read || !consistent(read.cells)) continue;
     const title = [table.caption, table.heading, ...read.titles].join(' \n ');
     const subject = normalize([title, table.fileName, ...read.headers].join(' '));

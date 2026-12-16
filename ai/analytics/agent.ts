@@ -25,7 +25,8 @@ export function planAvailableStatistics(question: string, records: readonly Metr
   const available = records.filter(row => row.approved && allowed.has(row.documentId) && row.degree === degree);
   if (!available.length) return;
   const departments = [...new Set(available.map(row => row.department))];
-  const matchingDepartments = departments.filter(name => text.includes(normalize(name)) || (normalize(name) === 'الذكاء الاصطناعي' && /\bai\b|artificial intelligence/.test(text)));
+  const aiDepartment = /\bai\b|artificial intelligence|(?:^|\s)قسم الذكاء(?=$|[؟?،.]| (?:في|لعام|عام|سنه|بين|للعام|20))/.test(text);
+  const matchingDepartments = departments.filter(name => text.includes(normalize(name)) || (normalize(name) === 'الذكاء الاصطناعي' && aiDepartment));
   const allDepartments = /كل قسم|جميع الاقسام|كل الاقسام|حسب الاقسام|all departments|each department/.test(text);
   if (matchingDepartments.length > 1 || (matchingDepartments.length && allDepartments)) return;
   if (!matchingDepartments.length && !allDepartments && !/الكليه|college|faculty/.test(text)) return;

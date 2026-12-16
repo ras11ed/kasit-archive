@@ -17,6 +17,28 @@ const table = (grid: string[][], overrides: Partial<StatisticsTable> = {}): Stat
 const values = (tables: StatisticsTable[]) => extractMetricRecords(tables).map(r => [r.department, r.degree, r.gender, r.value]);
 const simple = [['القسم', 'ذكور', 'إناث', 'المجموع'], ['قسم علم الحاسوب', '١٢٠', '80', '200'], ['الذكاء الاصطناعي', '1,050', '60', '1,110'], ['المجموع', '1170', '140', '1310']];
 
+test('REG_STAT04 uses verified department subtotals and rejects incomplete or contradictory reports', async () => {
+  const blank = (label = '') => [...Array(19).fill(''), label];
+  const counts = (n: number, major = '') => ['ذ كور', 'إناث', 'المجموع'].map((gender, i) =>
+    [String(i === 2 ? 2*n : n), ...Array(17).fill(''), gender, i ? '' : major]);
+  const header = ['مج', ...Array(19).fill('')];
+  const group = (name: string) => [blank(name), ...counts(1, 'برنامج'), blank(), ...counts(1)];
+  const text = 'REG_STAT04 الطلبة المسجلين كلية الملك عبدالله الثاني لتكنولوجيا المعلومات 2026/03/29 مجموع القسم ';
+  const first = table([header, ...group('علم الحاسوب'), ...group('أنظمة المعلومات الحاسوبية'), ...group('تكنولوجيا المعلومات')],
+    { page: 1, text: text + 'مجموع القسم مجموع القسم' });
+  const last = table([header, blank(), ...counts(2, 'الذكاء الاصطناعي'), ...counts(3, 'علم البيانات'), blank(), ...counts(5), blank(), ...counts(8)],
+    { page: 2, text: text + 'الذكاء الاصطناعي مجموع الكلية' });
+  const records = extractMetricRecords([first, last]);
+  assert.equal(records.length, 8);
+  const result = await answerFromStatistics('كم عدد طلاب قسم الذكاء', records, ['doc']);
+  assert.equal(result?.steps[0], 'getStatistics');
+  assert.match(result!.answer, /المجموع 10 /);
+  assert.equal(values([first]).length, 0);
+  assert.equal(values([first, { ...last, approved: false }]).length, 0);
+  last.grid.at(-1)![0] = '17';
+  assert.equal(values([first, last]).length, 0);
+});
+
 test('reads gender columns with Arabic digits, totals and the source page', () => {
   const records = extractMetricRecords([table(simple)]);
   assert.deepEqual(records.map(r => [r.department, r.gender, r.value]), [
@@ -90,6 +112,7 @@ test('an uploaded and approved file answers count and comparison questions with 
   assert.match(count!.answer, /ذكور 50، إناث 70، المجموع 120 \[1\]\[2\]/);
   assert.ok(count!.sources.every(source => source.documentId === 'new' && source.fileName === 'students 2026-03-29.csv'));
   const change = await answerFromStatistics('قارن عدد طلاب قسم الذكاء الاصطناعي بين 2025 و 2026', records, ['old', 'new']);
+  assert.equal(change?.steps[0], 'compareYears');
   assert.match(change!.answer, /السابق 100، اللاحق 120، الفرق 20، نسبة التغير 20\.00%/);
   assert.equal(await answerFromStatistics('ما شروط القبول؟', [], ['old']), undefined);
 });
