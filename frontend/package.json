@@ -6,15 +6,20 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node ../tests/workspace.cjs"
   },
   "dependencies": {
     "@auth0/nextjs-auth0": "^4.33.0",
     "@aws-sdk/client-s3": "^3.1189.0",
     "@neondatabase/serverless": "^1.2.0",
+    "diff": "^9.0.0",
+    "docx": "^9.17.0",
     "dompurify": "^3.5.1",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.92.0",
     "marked": "^18.4.1",
     "next": "16.4.6",
@@ -23,6 +28,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@tailwindcss/turbopack": "^4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -31,6 +37,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "postcss": "^8",
+    "prettier": "^3.10.3",
     "tailwindcss": "^4",
     "typescript": "^5"
   },

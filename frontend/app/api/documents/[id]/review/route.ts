@@ -1,5 +1,6 @@
 import { NextResponse, connection } from "next/server";
-import { and, eq } from "drizzle-orm";
+import {z} from "zod";
+import { sql, and, eq } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
 import { findAccessibleDocument, reviewAccess } from "@/lib/access";
@@ -34,7 +35,10 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
 
   if (!(document.status === "indexed" && document.reviewedBy && document.reviewedAt) && !(await allowedToReview(user, id))) return forbidden();
   try {
-    return NextResponse.json(await aiService(`/documents/${id}/review`));
+    const result=await aiService<{units:unknown[]}>(`/documents/${id}/review`);
+    if(document.status!=='pending_review')return NextResponse.json(result);
+    const draft=await db.execute(sql`select edits from review_drafts where user_id=${user.id} and document_id=${id}`);
+    return NextResponse.json({...result,edits:draft.rows[0]?.edits??{}});
   } catch (err) {
     return failure(err);
   }
@@ -85,4 +89,16 @@ export async function POST(request: Request, ctx: RouteContext<"/api/documents/[
     .where(eq(documents.id, id));
 
   return NextResponse.json({ ok: true }, { status: 202 });
+}
+export async function PATCH(request:Request,ctx: RouteContext<"/api/documents/[id]/review">){
+ const {user,error}=await requireUser();if(error)return error;
+ const {id}=await ctx.params;
+ const edits=z.record(z.string().min(1).max(256),z.string()).safeParse(await request.json().catch(()=>null));
+ if(!z.uuid().safeParse(id).success||!edits.success||JSON.stringify(edits.data).length>2000000)return NextResponse.json({error:'Invalid draft'},{status:400});
+ const result=await db.execute(sql`with eligible as (
+ select id from documents where id=${id} and status='pending_review' and ${reviewAccess(user)} for update)
+ insert into review_drafts(user_id,document_id,edits)
+ select ${user.id},id,${JSON.stringify(edits.data)}::jsonb from eligible
+ on conflict(user_id,document_id) do update set edits=excluded.edits,updated_at=now() returning document_id`);
+ return result.rows.length?NextResponse.json({ok:true}):forbidden();
 }

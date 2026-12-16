@@ -7,7 +7,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { neon } from "@neondatabase/serverless";
 
@@ -49,10 +49,19 @@ export function trackJobs(track: (job: Promise<void>) => void) {
   keepAlive = track;
 }
 
-function enqueue(documentId: string, job: () => Promise<void>) {
+// One standalone worker per volume. Record only IDs, never the original files.
+const journal = resolve(RESULTS_DIR, ".pending");
+const standalone = process.env.FIKR_HOSTED !== "1";
+async function enqueue(documentId: string, job: () => Promise<void>) {
   if (active.has(documentId)) throw new HttpError(409, "This document is already being processed.");
   active.add(documentId);
 
+  try {
+    if (standalone) await writeFile(resolve(journal, documentId), "", { flag: "wx" });
+  } catch (error) {
+    active.delete(documentId);
+    throw error;
+  }
   queue = queue
     .then(job)
     .catch(async (error: unknown) => {
@@ -60,6 +69,11 @@ function enqueue(documentId: string, job: () => Promise<void>) {
       console.error(`[${documentId}]`, error);
       await setStatus(documentId, "failed", message.slice(0, 1000));
     })
+    .then(async () => {
+      if (standalone) await rm(resolve(journal, documentId), { force: true });
+    })
+    // Preserve a marker when status storage is down and let subsequent jobs run.
+    .catch(() => console.error("Could not finalize job", documentId))
     .finally(() => active.delete(documentId));
   keepAlive?.(queue);
 }
@@ -134,7 +148,7 @@ async function loadReview(documentId: string) {
 // Handlers
 
 async function processDocument(documentId: string, fileName: string, data: Uint8Array) {
-  enqueue(documentId, async () => {
+  await enqueue(documentId, async () => {
     await setStatus(documentId, "processing");
 
     // A previous attempt that was already approved only needs indexing again.
@@ -227,7 +241,7 @@ async function submitReview(documentId: string, body: unknown) {
   }
 
   await persist(documentId, folder);
-  enqueue(documentId, () => indexAccepted(documentId, completed.indexExport.input));
+  await enqueue(documentId, () => indexAccepted(documentId, completed.indexExport.input));
 }
 
 const QUESTION_LIMIT = 3000; // rag/agent.ts rejects longer questions
@@ -369,12 +383,19 @@ async function route(request: IncomingMessage, response: ServerResponse) {
   throw new HttpError(405, "Method not allowed.");
 }
 
-// Jobs do not survive a restart: mark interrupted ones failed so they can be retried.
-if (process.env.FIKR_HOSTED !== "1") await sql`
-  UPDATE documents
-  SET status = 'failed', processing_error = 'Interrupted by an AI service restart. Retry processing.'
-  WHERE status IN ('processing', 'indexing')
-`;
+// Recover only jobs owned by this volume. Never invalidate another worker's uploads.
+if (standalone) {
+  await mkdir(journal, { recursive: true });
+  for (const id of await readdir(journal)) {
+    if (!UUID.test(id)) continue;
+    await sql`
+      UPDATE documents
+      SET status = 'failed', processing_error = 'Interrupted by an AI service restart. Retry processing.'
+      WHERE id = ${id}::uuid AND status IN ('uploaded','processing','indexing')
+    `;
+    await rm(resolve(journal, id), { force: true });
+  }
+}
 
 export const server = createServer((request, response) => {
   route(request, response).catch((error: unknown) => {

@@ -1,13 +1,14 @@
+import {mimeFor,metadataSchema} from '@/lib/file-info';
 
 import { NextResponse } from "next/server";
 import {
   PutObjectCommand,
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
-import { randomUUID } from "crypto";
-import { eq, and } from "drizzle-orm";
+import { createHash, randomUUID } from "crypto";
+import { sql, eq, and } from "drizzle-orm";
 
-import { isAdmin, UUID } from "@/lib/access";
+import { scope, isAdmin, UUID } from "@/lib/access";
 import { requireUser } from "@/lib/auth";
 import { aiConfigured, aiUnavailable } from "@/lib/ai-service";
 import { SUPPORTED_EXTENSIONS, startProcessing } from "@/lib/processing";
@@ -115,6 +116,15 @@ export async function POST(request: Request) {
 
     const fileBuffer = Buffer.from(await file.arrayBuffer());
 
+    const meta=metadataSchema.safeParse(Object.fromEntries(['type','year','term','reference','keywords'].filter(k=>formData.has(k)).map(k=>[k,formData.get(k)])));
+    if(!meta.success||file.name.length>255)return NextResponse.json({error:"تحقق من بيانات الملف والسنة الدراسية. Invalid metadata."},{status:400});
+    const contentHash=createHash('sha256').update(fileBuffer).digest('hex');
+    if(formData.get('allowDuplicate')!=='yes'){
+     const dup=await db.execute(sql`select 1 from documents d join ${scope(user)} a on a.document_id=d.id
+      where d.content_hash=${contentHash} and not a.withdrawn and (a.published or d.uploaded_by=${user.id})
+      and a.program_id in (select jsonb_array_elements_text(${JSON.stringify(programs.map(p=>p.id))}::jsonb)::uuid) limit 1`);
+     if(dup.rows.length)return NextResponse.json({error:"يوجد ملف مطابق في الوجهة. Duplicate file in this destination."},{status:409});
+    }
     // 9. Upload file to Cloudflare R2
     await r2.send(
       new PutObjectCommand({
@@ -122,16 +132,16 @@ export async function POST(request: Request) {
         Key: storageKey,
         Body: fileBuffer,
         ContentLength: file.size,
-        ContentType: file.type || "application/octet-stream",
+        ContentType: mimeFor(file.name),
       })
     );
 
     // 10. Save document metadata in Neon
     const [newDocument] = await db
       .insert(documents)
-      .values({
+      .values({contentHash, metadata:meta.data,
         fileName: file.name,
-        fileType: file.type || "application/octet-stream",
+        fileType: mimeFor(file.name),
         fileSize: file.size,
         storagePath: storageKey,
         uploadedBy: user.id,
@@ -164,7 +174,7 @@ export async function POST(request: Request) {
         document: {
           id: uploadedId,
           fileName: file.name,
-          fileType: file.type || "application/octet-stream",
+          fileType: mimeFor(file.name),
           fileSize: file.size,
           storagePath,
           programId,

@@ -13,6 +13,7 @@ const ArchiveDialog = dynamic(() => import('./ChatAttachment').then(m => m.Archi
 const AttachmentCard = dynamic(() => import('./ChatAttachment').then(m => m.AttachmentCard));
 
 interface Source {
+  revision?:number;
   reference: number;
   documentId: string;
   fileName: string;
@@ -57,7 +58,16 @@ function Mark({ small = false }: { small?: boolean }) {
 type ArchiveDoc = { id: string; fileName: string; status: DocumentStatus };
 
 export default function KasitArchiveAssistant() {
-  const { t } = useApp();
+  const { t,lang } = useApp();
+  type Saved={id:string;question:string;answer:string|null;sources:Source[]|null;feedback:number|null};
+  const [save,setSave]=useState(false);
+  const [saved,setSaved]=useState<Saved[]>();
+  async function showSaved(id?:string,action?:string){
+   try{
+    if(id)await api('/api/ai/saved',{method:'POST',json:{id,action}});
+    setSaved((await api<{list:Saved[]}>('/api/ai/saved')).list);
+   }catch(e){setWarning(String(e))}
+  }
   const params = useSearchParams();
   const scope = params.get('docId') ?? '';
   const initialScope = useRef(scope);
@@ -136,7 +146,7 @@ export default function KasitArchiveAssistant() {
     try {
       const data = await api<{ reply: string; sources: Source[] }>('/api/ai/chat', {
         method: 'POST',
-        json: { message, documentId: scope || undefined, history: history.slice(-3) },
+        json: { save,message, documentId: scope || undefined, history: history.slice(-3) },
       });
       setMessages((prev) => [...prev, { role: 'assistant', content: data.reply, sources: data.sources }]);
     } catch (error) {
@@ -164,6 +174,20 @@ export default function KasitArchiveAssistant() {
         setDragging(false);
         if (!attachment && !loading) attach(e.dataTransfer.files);
       }}>
+      <div className="mx-auto flex w-full max-w-5xl flex-wrap justify-between gap-2 px-4 pt-2 text-xs">
+      <label><input type="checkbox" checked={save} onChange={e=>setSave(e.target.checked)}/> {t('حفظ الأسئلة والإجابات الموثقة الجديدة في حسابي','Save new questions and cited answers to my account')}</label>
+      <button className="font-bold text-blue-600" onClick={()=>showSaved()}>{t('المحفوظات','Saved answers')}</button></div>
+      {saved&&<section className="absolute inset-0 z-20 overflow-auto bg-white p-6 dark:bg-slate-950">
+      <button className={action} onClick={()=>setSaved(undefined)}>{t('العودة للمحادثة','Back to chat')}</button>
+      {!saved.length&&<p>{t('لا توجد إجابات محفوظة','No saved answers')}</p>}
+      {saved.map(row=><article key={row.id} className="mx-auto max-w-3xl space-y-3 border-b border-slate-300 py-6">
+       <h3 className="font-bold wrap-anywhere">{row.question}</h3>
+       <p className="whitespace-pre-wrap wrap-anywhere">{row.answer??t('المصدر لم يعد متاحًا','Source no longer available')}</p>
+       <div className="flex flex-wrap gap-3 text-sm text-blue-600">
+       {row.sources&&groupSources(row.sources).map(src=><a key={src.key} href={'/document?docId='+src.documentId}>{src.fileName} · v{src.revision} · {src.location}</a>)}
+       {row.answer&&<><button aria-pressed={row.feedback===1} className="aria-pressed:font-black" onClick={()=>showSaved(row.id,'up')}>{t('مفيد','Helpful')}</button><button aria-pressed={row.feedback===-1} className="aria-pressed:font-black" onClick={()=>showSaved(row.id,'down')}>{t('غير مفيد','Unhelpful')}</button></>}
+       <button className="text-red-500" onClick={()=>showSaved(row.id,'delete')}>{t('حذف','Delete')}</button>
+       </div></article>)}</section>}
       {dragging && <div className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-3xl border-2 border-dashed border-blue-500 bg-blue-50/95 text-xl font-black text-blue-800">{t('أفلت الملف لاختيار وجهة الأرشفة', 'Drop a file to choose its destination')}</div>}
       <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-4 py-3 text-sm">
         <div className="flex min-w-0 items-center gap-2 font-bold">
@@ -198,6 +222,7 @@ export default function KasitArchiveAssistant() {
                 {t('اسألني عن مستنداتك وسأجيبك مع المصادر، أو اسحب ملفًا هنا لأرشفته.', 'Ask a question for answers with sources, or drop a file here to archive it.')}
               </p>
               <div className="mt-7 flex flex-wrap justify-center gap-2">
+                {!scope&&<button className={action} onClick={()=>prompt(t('ما هي نواقص الجودة؟','Missing evidence?'))}>{t('نواقص الجودة','Missing evidence')}</button>}
                 <button className={action} onClick={() => attach()}><span className="text-blue-600">↥</span>{t('أرشفة ملف', 'Archive a file')}</button>
                 <button className={action} onClick={() => prompt(selected ? t('لخّص أهم النقاط في هذا المستند مع المصادر.', 'Summarize this document with sources.') : t('لخّص ما ورد في الأرشيف عن ', 'Summarize the archive findings on '))}><span className="text-violet-500">✦</span>{t('تلخيص', 'Summarize')}</button>
                 <button className={action} onClick={() => prompt(t('ما الذي ورد في المستندات عن ', 'What do the documents say about '))}><span className="text-teal-600">⌕</span>{t('بحث بالمصادر', 'Find sources')}</button>
@@ -218,9 +243,10 @@ export default function KasitArchiveAssistant() {
                 {m.role === 'assistant' && !m.error ? <RichContent content={m.content} format="markdown" /> : <bdi>{m.content}</bdi>}
                 {!!m.sources?.length && (
                   <div className="mt-3 flex flex-wrap gap-2">
+                    <button className="text-xs font-bold text-blue-600" onClick={()=>import('@/lib/reports').then(r=>r.exportRows('word','Fikr',[[messages[i-1]?.content??''],[m.content],...groupSources(m.sources!).map(s=>[s.fileName,'v'+s.revision,s.location,location.origin+'/document?docId='+s.documentId])],lang==='ar')).catch(e=>setWarning(String(e)))}>Word ↓</button>
                     {groupSources(m.sources).map(s => (
                       <a key={s.key} href={`/document?docId=${s.documentId}`} target="_blank" rel="noopener" className="max-w-full truncate rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:underline dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200">
-                        [{s.references.join(', ')}] <bdi>{s.fileName}</bdi> · {s.location} ↗
+                        [{s.references.join(', ')}] <bdi>{s.fileName}</bdi> · v{s.revision} · {s.location} ↗
                       </a>
                     ))}
                   </div>

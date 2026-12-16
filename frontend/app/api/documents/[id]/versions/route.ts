@@ -1,3 +1,5 @@
+import {mimeFor} from '@/lib/file-info';
+import {createHash} from 'crypto';
 import { randomUUID } from 'node:crypto';
 import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { sql } from 'drizzle-orm';
@@ -31,7 +33,7 @@ export async function POST(request: Request, ctx: RouteContext<'/api/documents/[
   const input = file instanceof File ? file : null;
   const key = input ? `documents/${id}/${next}.${input.name.split('.').pop()!.toLowerCase()}` : null;
   const data = input && Buffer.from(await input.arrayBuffer());
-  const mime = input ? input.type || 'application/octet-stream' : null;
+  const mime = input ? mimeFor(input.name) : null;
   if (data && key) await r2.send(new PutObjectCommand({
     Bucket:R2_BUCKET_NAME, Key:key, Body:data, ContentType:mime!,
   }));
@@ -40,10 +42,10 @@ export async function POST(request: Request, ctx: RouteContext<'/api/documents/[
   try {
     const inserted = await db.execute(sql`
       with draft as (
-        insert into documents(id,archive_id,revision,file_name,file_type,file_size,storage_path,uploaded_by)
+        insert into documents(id,archive_id,revision,file_name,file_type,file_size,storage_path,uploaded_by,metadata,content_hash)
         select ${next}::uuid,archive_id,revision+1,coalesce(${input?.name ?? null},file_name),
           coalesce(${mime},file_type),coalesce(${input?.size ?? null}::bigint,file_size),
-          coalesce(${key},storage_path),${user.id}::uuid
+          coalesce(${key},storage_path),${user.id}::uuid,metadata,coalesce(${data?createHash("sha256").update(data).digest("hex"):null},content_hash)
         from documents where id in (${eligible})
         returning id
       )

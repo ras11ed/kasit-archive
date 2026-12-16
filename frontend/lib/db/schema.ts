@@ -6,6 +6,7 @@ import {
   text,
   bigint,
   integer,
+  jsonb,
   timestamp,
   pgEnum,
   boolean,
@@ -175,6 +176,8 @@ export const userPrograms = pgTable(
 // ==========================================
 
 export const documents = pgTable("documents", {
+  contentHash: text("content_hash"),
+  metadata: jsonb("metadata").notNull().default({}),
   id: uuid("id").defaultRandom().primaryKey(),
   archiveId: uuid("archive_id").defaultRandom().notNull(),
   revision: integer("revision").default(1).notNull(),

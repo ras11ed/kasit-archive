@@ -45,6 +45,11 @@ function UnitReview({
       title={
         <span className="flex items-center gap-2">
           {unitLabel(unit, t)}
+          {unit.editable && (unit.reasons?.length > 0 || (unit.score !== null && unit.score < 0.85)) && (
+            <span className="rounded-md bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
+              {t('راجع مع الأصل', 'Check against original')}
+            </span>
+          )}
           {edited && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:bg-blue-950 dark:text-blue-300">{t('معدّل', 'Edited')}</span>}
         </span>
       }
@@ -107,12 +112,21 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const [save,setSave]=useState<'saved'|'error'|'dirty'|''>('');
   useEffect(() => {
-    api<{ units: ReviewUnit[] }>(`/api/documents/${doc.id}/review`)
-      .then(({ units }) => setUnits(units))
+    api<{ units: ReviewUnit[]; edits?:Record<string,string> }>(`/api/documents/${doc.id}/review`)
+      .then(({ units,edits }) => {setUnits(units);setEdits(edits??{});if(edits&&Object.keys(edits).length)setSave('saved')})
       .catch((e) => setError(e.message));
   }, [doc.id]);
 
+  useEffect(()=>{
+    if(save!=='dirty'||submitting)return;
+    const abort=new AbortController();
+    const timer=setTimeout(()=>api(`/api/documents/${doc.id}/review`,{method:'PATCH',body:JSON.stringify(edits),signal:abort.signal})
+      .then(()=>{if(!abort.signal.aborted)setSave('saved')})
+      .catch(()=>{if(!abort.signal.aborted)setSave('error')}),850);
+    return ()=>{clearTimeout(timer);abort.abort()};
+  },[doc.id,edits,save,submitting]);
   const approve = async () => {
     if (!units) return;
     setSubmitting(true);
@@ -135,6 +149,7 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="break-all text-xl font-black">{doc.fileName}</h1>
+        <span role="status" className="text-xs">{save==='saved'?t('مسودة شخصية محفوظة','Personal draft saved'):save==='dirty'?t('جارٍ الحفظ…','Saving…'):save==='error'?<button className="text-red-500" onClick={()=>setSave('dirty')}>{t('تعذر الحفظ · إعادة المحاولة','Save failed · retry')}</button>:''}</span>
         <button onClick={approve} disabled={!units || submitting} className={buttonClass}>
           {submitting ? t('جاري الاعتماد…', 'Approving…') : t('اعتماد وأرشفة', 'Approve and archive')}
         </button>
@@ -160,7 +175,7 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
               key={unit.unitId}
               unit={unit}
               value={edits[unit.unitId] ?? unit.content}
-              onChange={(value) => setEdits((prev) => ({ ...prev, [unit.unitId]: value }))}
+              onChange={(value) => {setSave('dirty');setEdits((prev) => ({ ...prev, [unit.unitId]: value }))}}
             />
           ))}
         </div>

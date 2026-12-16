@@ -218,6 +218,7 @@ export default function LandingView() {
               </h2>
             </div>
 
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Auth0 needs full navigation */}
             <a
               href="/auth/login"
               style={{
@@ -232,6 +233,7 @@ export default function LandingView() {
             </a>
 
 
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Auth0 needs full navigation */}
             <a href="/auth/login?screen_hint=signup" className="mt-3 block text-center text-sm font-bold text-blue-600">{isRtl ? 'تفعيل حساب جديد' : 'Activate a new account'}</a>
             <div style={{ textAlign: 'center', marginTop: '12px' }}>
               <span style={{ fontSize: '10px', color: styleConfig.textSecondary, fontWeight: '700' }}>

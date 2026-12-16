@@ -90,7 +90,18 @@ function Dashboard() {
   const scoped = starred ? all.filter(d => stars.includes(d.id)) : program ? filesUnder([program]) :
     department ? filesUnder(programsOf(department.departmentId)) : all;
   const keyword = query.trim().toLowerCase();
-  const visible = scoped.filter(d => (filter === 'all' || d.status === filter) && d.fileName.toLowerCase().includes(keyword));
+  const [matches,setMatches]=useState<{q:string;ids:string[];failed?:boolean}>();
+  const [from,setFrom]=useState('');
+  const [until,setUntil]=useState('');
+  useEffect(()=>{
+   if(keyword.length<2||keyword.length>180)return;
+   const ctrl=new AbortController();
+   const timer=setTimeout(()=>api<{ids:string[]}>('/api/insights?q='+encodeURIComponent(keyword),{signal:ctrl.signal})
+   .then(r=>{if(!ctrl.signal.aborted)setMatches({q:keyword,ids:r.ids})})
+   .catch(()=>{if(!ctrl.signal.aborted)setMatches({q:keyword,ids:[],failed:true})}),400);
+   return ()=>{clearTimeout(timer);ctrl.abort()};
+  },[keyword]);
+  const visible = scoped.filter(d => (filter === 'all' || d.status === filter) && (!from||d.createdAt.slice(0,10)>=from)&&(!until||d.createdAt.slice(0,10)<=until)&&([d.fileName,d.programName,d.uploadedBy,...Object.values(d.metadata??{})].join(' ').toLowerCase().includes(keyword)||(matches?.q===keyword&&matches.ids.includes(d.id))));
   if (sort === 'name') visible.sort((a, b) => a.fileName.localeCompare(b.fileName, lang, { numeric: true }));
   if (sort === 'old') visible.reverse();
   if (sort === 'size') visible.sort((a, b) => b.fileSize - a.fileSize);
@@ -150,7 +161,7 @@ function Dashboard() {
           <button className={control + ' lg:hidden'} onClick={() => setTree(true)}><FolderTree size={16} />{t('المجلدات', 'Folders')}</button>
           <label className="order-last flex w-full items-center gap-3 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-500 focus-within:ring-2 focus-within:ring-blue-400 sm:order-none sm:max-w-lg sm:flex-1 dark:bg-slate-800 dark:text-slate-300">
             <Search size={18} />
-            <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder={t('ابحث عن ملف هنا…', 'Search files here…')} aria-label={t('بحث', 'Search')} className="min-w-0 flex-1 bg-transparent text-slate-900 outline-none dark:text-white" />
+            <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder={t('الاسم أو المحتوى أو التصنيف…', 'Name, contents or metadata…')} aria-label={t('بحث', 'Search')} className="min-w-0 flex-1 bg-transparent text-slate-900 outline-none dark:text-white" />
           </label>
           <Link href={department ? '/upload?folder=' + folder : '/upload'} className="ms-auto inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
             <UploadCloud size={18} />{t('رفع مستند', 'Upload')}
@@ -206,6 +217,11 @@ function Dashboard() {
             })}
           </div>
         </>}
+        <div className="mb-4 flex flex-wrap items-center gap-3 text-xs">
+        <label>{t('من','From')} <input className={control} type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
+        <label>{t('إلى','To')} <input className={control} type="date" value={until} onChange={e=>setUntil(e.target.value)}/></label>
+        {(from||until)&&<button onClick={()=>{setFrom('');setUntil('')}}>{t('مسح التاريخ','Clear dates')}</button>}
+        {keyword.length>=2&&keyword.length<=180&&<span role="status">{matches?.q!==keyword?t('بحث داخل الملفات…','Searching contents…'):matches.failed?t('تعذر البحث داخل النص','Content search failed'):t('يشمل النص المفهرس','Includes indexed text')}</span>}</div>
         <h2 className="mb-3 text-sm font-bold" aria-live="polite">{keyword ? t('نتائج البحث', 'Search results') : t('الملفات', 'Files')} <span className={muted}>({visible.length})</span></h2>
         {!documents && !error ? <div className="h-44 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" /> :
           visible.length ? <ArchiveFiles files={visible} grid={grid} stars={stars} toggle={toggle} /> :

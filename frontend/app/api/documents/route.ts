@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   if (programId && !UUID.test(programId)) return NextResponse.json({ error: 'Invalid program ID.' }, { status: 400 });
 
   const rows = await db.execute(sql`
-    select d.id, d.file_name as "fileName", d.file_type as "fileType", d.file_size::float8 as "fileSize",
+    select d.id,d.metadata, d.file_name as "fileName", d.file_type as "fileType", d.file_size::float8 as "fileSize",
       d.status, d.processing_error as "processingError", d.created_at as "createdAt", d.reviewed_at as "reviewedAt",
       d.revision, bool_or(a.can_review) as "canReview", bool_or(a.published) as published,
       json_agg(p.id) as "programIds", case when count(*)=1 then (array_agg(p.id))[1] end as "programId",

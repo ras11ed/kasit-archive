@@ -28,6 +28,32 @@ interface Program {
 
 const selectClass = 'rounded-lg border border-slate-300 bg-transparent px-2 py-1 text-xs font-bold dark:border-slate-700 dark:bg-slate-900';
 
+function PrepareBatch({programs,reload}:{programs:Program[];reload:()=>void}){
+ const {t}=useApp();
+ const [raw,setRaw]=useState(''),[program,setProgram]=useState('');
+ const [busy,setBusy]=useState(false);
+ const [status,setStatus]=useState<Record<string,string>>({});
+ const emails=[...new Set(raw.toLowerCase().split(/[\s,;،]+/).filter(Boolean))];
+ const dest=programs.find(p=>p.id===program);
+ const valid=!!dest&&emails.length>0&&emails.length<=50&&emails.every(e=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+ async function run(){
+ if(!valid||busy||!dest)return;
+ setBusy(true);
+ for(const email of emails){
+ if(status[email]==='✓')continue;
+ try{await api('/api/admin/users',{method:'POST',json:{email,programId:dest.id,departmentId:dest.departmentId,role:'authorized_doctor'}});
+ setStatus(prev=>({...prev,[email]:'✓'}))}
+ catch(err){setStatus(prev=>({...prev,[email]:String(err)}))}
+ }
+ setBusy(false);reload();
+ }
+ return <details className="rounded-xl border border-blue-300 p-4"><summary className="cursor-pointer font-bold">{t('تجهيز مجموعة دكاترة','Prepare doctor accounts')}</summary>
+ <fieldset disabled={busy} className="mt-3 space-y-3"><select className={inputClass} value={program} onChange={e=>{setProgram(e.target.value);setStatus({})}}><option value="">{t('اختر برنامجًا واحدًا','Select one program')}</option>{programs.map(p=><option key={p.id} value={p.id}>{p.department} · {p.name}</option>)}</select>
+ <textarea className={inputClass} value={raw} maxLength={13000} placeholder={t('الصق عمود البريد من Excel حتى ٥٠ حسابًا جديدًا','Paste an email column from Excel, up to 50 new accounts')} onChange={e=>{setRaw(e.target.value);setStatus({})}}/>
+ <p>{dest?.name} · {emails.length} · {t('دكتور مخوّل بعد التحقق من البريد. لا تتغير الحسابات القائمة.','Doctor access after email verification. Existing accounts remain unchanged.')}</p>
+ {emails.slice(0,50).map(e=><div className="break-all text-sm" key={e}>{e} {status[e]}</div>)}
+ <button disabled={!valid||emails.every(e=>status[e]==='✓')} className={buttonClass} onClick={run}>{t('تأكيد تجهيز الحسابات','Confirm accounts')}</button></fieldset></details>
+}
 function PrepareAccount({ programs, reload }: { programs: Program[]; reload: () => void }) {
   const { t } = useApp();
   const [email, setEmail] = useState('');
@@ -235,6 +261,7 @@ function Admin() {
 
       {error && <Notice>{error}</Notice>}
 
+      <PrepareBatch programs={programs} reload={load}/>
       <PrepareAccount programs={programs} reload={load} />
       <Card title={t('الحسابات والصلاحيات', 'Accounts and access')}>
         <div className="mb-4 flex flex-wrap gap-3">

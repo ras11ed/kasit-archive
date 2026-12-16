@@ -4,6 +4,7 @@ import { useApp } from './AppShell';
 import { formatBytes, StatusBadge, type DocumentStatus } from './ui';
 
 export interface ArchiveFile {
+  metadata?:Record<string,string>;
   revision: number;
   id: string;
   fileName: string;
