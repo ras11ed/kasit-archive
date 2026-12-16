@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import AppShell, { useApp } from '@/components/AppShell';
 import OriginalPreview from '@/components/OriginalPreview';
 import RichContent, { unitLabel, type ContentUnit } from '@/components/RichContent';
+import { readingDirection } from '@/lib/render-content';
 import { api, buttonClass, Card, formatDate, Notice } from '@/components/ui';
 
 interface PendingDocument {
@@ -65,7 +66,7 @@ function UnitReview({
       {editing ? (
         <>
           <textarea
-            dir="auto"
+            dir={readingDirection(value)}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             spellCheck={false}

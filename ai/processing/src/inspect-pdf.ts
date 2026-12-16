@@ -76,7 +76,7 @@ export async function inspectPdf(
 
   const ocrRequiredPages = extracted.pages
     .filter(
-      (page) => !page.text.trim() || page.error !== null
+      (page) => page.flags.length > 0
     )
     .map((page) => page.pageNumber);
 

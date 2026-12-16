@@ -9,7 +9,7 @@ export default function OriginalPreview({ id, fileType, fileName }: { id: string
   const src = `/api/documents/${id}/file`;
 
   if (fileType === 'application/pdf') {
-    return <iframe src={src} title={fileName} className="h-[75vh] w-full rounded-lg border border-slate-200 bg-white dark:border-slate-800" />;
+    return <iframe src={src + '#view=Fit'} title={fileName} className="h-[82vh] w-full rounded-lg border border-slate-200 bg-white dark:border-slate-800" />;
   }
 
   if (fileType.startsWith('image/') && fileType !== 'image/tiff') {

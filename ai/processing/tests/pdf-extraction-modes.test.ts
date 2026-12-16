@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { processPdfDocument, type PdfOcrMode } from "../src/process-document.js";
 import { processFile } from "../src/process-file.js";
+import { fragmentedArabic } from "../src/extract-pdf.js";
 import type { OcrProvider } from "../src/ocr-provider.js";
 
 // One selectable-text page and one image-only page; no external OCR needed.
-function mixedPdf(): Uint8Array {
-  const text = "BT /F1 16 Tf 20 200 Td (Native text 123) Tj ET";
+function mixedPdf(size = 0): Uint8Array {
   const image = "q 100 0 0 100 20 20 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID FFFFFF> EI Q";
+  const text = "BT /F1 16 Tf 20 200 Td (Native text 123) Tj ET" +
+    (size ? " " + image.replaceAll("100", String(size)) : "");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
@@ -32,6 +34,38 @@ function mixedPdf(): Uint8Array {
 
 const limits = { maxFileBytes: 100000, maxPages: 3 };
 const input = () => ({ documentId: "mode-fixture", fileName: "mixed.pdf", data: mixedPdf() });
+
+test("a selectable footer cannot mask a scan, and a small logo does not trigger OCR", async () => {
+  for (const size of [15, 180]) {
+    const document = await processPdfDocument({ ...input(), data: mixedPdf(size) }, {
+      limits, ocrMode: "missing_text", ocrProvider: {
+        name: "mock", async extractPdf({ pageNumbers }) {
+          assert.deepEqual(pageNumbers, size === 15 ? [2] : [1, 2]);
+          return { model: null, pages: pageNumbers.map(pageNumber => ({ pageNumber, markdown: "قائمة حضور" })) };
+        },
+      },
+    });
+    assert.equal(document.pages[0].markdown, size === 15 ? "Native text 123" : "قائمة حضور");
+    assert.equal(document.pages[0].reviewStatus, "pending_review");
+  }
+});
+
+test("Arabic fragmentation is distinct from normal prose and conjunctions", () => {
+  assert.ok(fragmentedArabic("خط ة البرن ا مج و م ه ا ر ا ت الطلب ة"));
+  assert.ok(!fragmentedArabic("خطة البرنامج و مهارات الطلبة و التدريب و التعليم و البحث و التطوير"));
+});
+
+test("blank OCR keeps native text for review", async () => {
+  const result = await processPdfDocument({ ...input(), data: mixedPdf(180) }, {
+    limits, ocrMode: "missing_text", ocrProvider: {
+      name: "blank", async extractPdf({ pageNumbers }) {
+        return { model: null, pages: pageNumbers.map(pageNumber => ({ pageNumber, markdown: "" })) };
+      },
+    },
+  });
+  assert.equal(result.pages[0].markdown, "Native text 123");
+  assert.equal(result.pages[0].contentFormat, "plain_text");
+});
 
 test("native-only never calls the provider, including on an image-only page", async () => {
   let calls = 0;

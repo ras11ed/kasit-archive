@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 
-import { renderContent, type ContentFormat } from '@/lib/render-content';
+import { readingDirection, renderContent, type ContentFormat } from '@/lib/render-content';
 
 import { useApp } from './AppShell';
 
@@ -99,5 +99,5 @@ export default function RichContent({ content, format }: { content: string; form
   if (format === 'structured_cells') return <SheetTable content={content} />;
   if (!content.trim()) return <p className="text-sm text-slate-500">{t('لا يوجد نص.', 'No text.')}</p>;
 
-  return <div dir="auto" className="rich" dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div dir={readingDirection(content)} className="rich text-start" dangerouslySetInnerHTML={{ __html: html }} />;
 }

@@ -175,7 +175,9 @@ export async function processPdfDocument(
         )
       : { markdown: nativePage.text, annotations: [] };
 
-    const content = figures.markdown;
+    // Never discard the native layer when the OCR response is blank.
+    const fallback = !!ocrPage && !figures.markdown.trim() && !!nativePage.text.trim();
+    const content = fallback ? nativePage.text : figures.markdown;
     const nativeTextRows = groupPdfTextRows(nativePage.positionedText);
     const nativeTableRanges = findPdfTableRanges(nativeTextRows);
     const candidates = nativeTableRanges.map((range, index) => ({
@@ -207,8 +209,8 @@ export async function processPdfDocument(
     return {
       documentId: input.documentId,
       pageNumber: nativePage.pageNumber,
-      extractionMethod: ocrPage ? "ocr" : "native_pdf",
-      contentFormat: ocrPage ? "markdown" : "plain_text",
+      extractionMethod: ocrPage && !fallback ? "ocr" : "native_pdf",
+      contentFormat: ocrPage && !fallback ? "markdown" : "plain_text",
       markdown: content,
       tableValidation,
       ...(nativeTextRows.length > 0 && {

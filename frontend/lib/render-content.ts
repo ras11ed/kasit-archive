@@ -4,6 +4,14 @@ import { marked } from 'marked';
 
 export type ContentFormat = 'plain_text' | 'markdown' | 'html' | 'structured_cells';
 
+// PDF reading order may start with a Latin form code even on an Arabic page.
+export function readingDirection(content: string) {
+  const text = content.replace(/<[^>]*>/g, ' ').normalize('NFKC');
+  const arabic = text.match(/[\u0621-\u063a\u0641-\u064a]/g)?.length ?? 0;
+  const latin = text.match(/[a-z]/gi)?.length ?? 0;
+  return arabic > latin ? 'rtl' : 'auto';
+}
+
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // OCR output names images it saw as `![img-0.jpeg](img-0.jpeg)`; there is no image to show.
@@ -41,6 +49,7 @@ export function renderContent(content: string, format: Exclude<ContentFormat, 's
   });
   clean.querySelectorAll('p').forEach((p) => {
     if (!p.textContent?.trim() && !p.querySelector('br')) p.remove();
+    else p.dir = readingDirection(p.textContent ?? '');
   });
   clean.querySelectorAll('table').forEach((table) => table.setAttribute('dir', 'auto'));
   clean.querySelectorAll('a').forEach((a) => {

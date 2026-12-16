@@ -1,4 +1,4 @@
-import { getDocument, version } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, OPS, version, type PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 
@@ -19,11 +19,39 @@ export interface PageResult {
   text: string;
   positionedText: PositionedPdfText[];
   reviewStatus: "pending_review";
-  flags: ("no_text_extracted" | "extraction_failed")[];
+  flags: ("no_text_extracted" | "extraction_failed" | "image_with_sparse_text" | "fragmented_arabic")[];
   error: "PAGE_EXTRACTION_FAILED" | null;
 }
 
-// This is a local prototype format, not the shared database/API contract.
+// Some Arabic font maps emit isolated letters inside words. Avoid guessing
+// which spaces to remove, especially in names and identifiers.
+export function fragmentedArabic(text: string) {
+  const words = text.normalize("NFKC").replace(/[\u064b-\u065f\u0640]/g, "")
+    .match(/[\u0621-\u063a\u0641-\u064a]+/g) ?? [];
+  const isolated = words.filter(w => w.length === 1 && w !== "و").length;
+  return isolated >= 5 && isolated >= words.length * 0.04;
+}
+
+async function hasLargeImage(page: PDFPageProxy) {
+  const { fnArray, argsArray } = await page.getOperatorList();
+  const [x, y, right, top] = page.view;
+  const area = Math.abs((right - x) * (top - y));
+  // Image placement maps a unit square to page coordinates. Its area is
+  // the absolute determinant, independent of rotation or source resolution.
+  const stack: number[] = [];
+  let scale = 1;
+  for (const [i, op] of fnArray.entries()) {
+    if (op === OPS.save || op === OPS.paintFormXObjectBegin) stack.push(scale);
+    if (op === OPS.restore || op === OPS.paintFormXObjectEnd) scale = stack.pop() ?? 1;
+    const matrix = op === OPS.transform ? argsArray[i] :
+      op === OPS.paintFormXObjectBegin ? argsArray[i]?.[0] : null;
+    if (matrix) scale *= Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]);
+    if ((op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject) &&
+        scale >= area * 0.10) return true;
+  }
+  return false;
+}
+
 export async function extractPdf(data: Uint8Array, documentId: string) {
   if (!documentId.trim()) throw new Error("documentId must not be empty.");
   const task = getDocument({
@@ -71,6 +99,10 @@ export async function extractPdf(data: Uint8Array, documentId: string) {
             "str" in item ? item.str + (item.hasEOL ? "\n" : " ") : ""
           ).join("").trim();
           if (!result.text) result.flags.push("no_text_extracted");
+          else if (fragmentedArabic(result.text)) result.flags.push("fragmented_arabic");
+          else if (result.text.length < 240 && await hasLargeImage(page)) {
+            result.flags.push("image_with_sparse_text");
+          }
         } finally {
           page.cleanup();
         }

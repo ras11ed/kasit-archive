@@ -53,7 +53,20 @@ function ApprovedText({ id }: { id: string }) {
       <div className="divide-y divide-slate-200 dark:divide-slate-800">
         {units?.map((unit) => (
           <article key={unit.unitId} className="py-5 first:pt-0 last:pb-0">
-            {units.length > 1 && <h3 className="mb-2 text-xs font-extrabold text-slate-500">{unitLabel(unit, t)}</h3>}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+              {units.length > 1 && <h3 className="text-slate-500">{unitLabel(unit, t)}</h3>}
+              {unit.reference.kind === 'pdf_page' && unit.reference.pageNumber && (
+                <a href={`/api/documents/${id}/file#page=${unit.reference.pageNumber}&view=Fit`}
+                  target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline dark:text-blue-400">
+                  {t('افتح الصفحة الأصلية', 'Open original page')} ↗
+                </a>
+              )}
+            </div>
+            {unit.reference.kind === 'pdf_page' && unit.content.trim().length < 100 && (
+              <p className="mb-3 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+                {t('النص المستخرج قصير. افتح الصفحة الأصلية للتحقق من الصور والكتابة اليدوية.', 'Little text was extracted. Check the original page for images and handwriting.')}
+              </p>
+            )}
             <RichContent content={unit.content} format={unit.contentFormat} />
           </article>
         ))}
