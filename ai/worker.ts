@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import { neon } from "@neondatabase/serverless";
 
 import { processAndSaveFile } from "./processing/src/process-and-save.ts";
+import { forkReview } from "./processing/src/revision.ts";
 import { completeStoredReview } from "./processing/src/accept-document-cli.ts";
 import { exportIndexDocument } from "./processing/src/export-index-document-cli.ts";
 import { parseReviewableDocument, reviewRequestSchema } from "./processing/src/document-schemas.ts";
@@ -251,7 +252,7 @@ function withConversation(question: string, history: { question: string; answer:
 }
 
 async function ask(body: unknown) {
-  const input = body as { question?: unknown; documentIds?: unknown; history?: unknown };
+  const input = body as { question?: unknown; documentIds?: unknown; history?: unknown; viewerId?:unknown };
 
   if (
     typeof input?.question !== "string" ||
@@ -266,7 +267,13 @@ async function ask(body: unknown) {
       typeof turn?.question === "string" && typeof turn?.answer === "string"
   );
 
-  const documentIds = input.documentIds as string[];
+  if (typeof input.viewerId !== "string" || !UUID.test(input.viewerId)) throw new HttpError(403,"Viewer required.");
+  const permitted = await sql`select distinct document_id from archive_scope(${input.viewerId}::uuid)
+    where published and document_id=any(${input.documentIds as string[]}::uuid[])`;
+  const documentIds = permitted.map(row=>String(row.document_id));
+  if (!documentIds.length || documentIds.length !== new Set(input.documentIds).size) {
+    throw new HttpError(409,"The available archive has changed.");
+  }
   const conversation = withConversation(input.question, history);
 
   try {
@@ -323,9 +330,25 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     return send(response, 200, await ask(JSON.parse((await readBody(request, 1 << 20)).toString())));
   }
 
-  const match = pathname.match(/^\/documents\/([^/]+)\/(process|review)$/);
+  const match = pathname.match(/^\/documents\/([^/]+)\/(process|review|revision)$/);
   if (!match || !UUID.test(match[1])) throw new HttpError(404, "Not found.");
   const [, documentId, action] = match;
+
+  if (action === "revision" && method === "POST") {
+    const [parent] = await sql`
+      select old.id from documents d join documents old on old.archive_id=d.archive_id
+      and old.revision=d.revision-1 and old.storage_path=d.storage_path
+      where d.id=${documentId}::uuid and d.status='uploaded' and old.status='indexed'
+        and old.reviewed_at is not null and old.reviewed_by is not null`;
+    if (!parent) throw new HttpError(409, "No approved parent version.");
+    const previous = await resultFolder(parent.id);
+    const accepted = previous && await acceptedFile(previous);
+    if (!accepted) throw new HttpError(409, "The previous extraction is unavailable.");
+    const folder = await forkReview(accepted, parent.id, documentId, resolve(RESULTS_DIR, documentId));
+    await persist(documentId, folder);
+    await setStatus(documentId, "pending_review");
+    return send(response, 201, { ok: true });
+  }
 
   if (action === "process" && method === "POST") {
     const fileName = decodeURIComponent(String(request.headers["x-file-name"] ?? ""));

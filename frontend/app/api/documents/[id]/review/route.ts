@@ -1,5 +1,5 @@
 import { NextResponse, connection } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
 import { findAccessibleDocument, reviewAccess } from "@/lib/access";
@@ -19,7 +19,7 @@ async function allowedToReview(user: Parameters<typeof reviewAccess>[0], id: str
   return row?.allowed === true;
 }
 
-const forbidden = () => NextResponse.json({ error: "Department head or administrator required." }, { status: 403 });
+const forbidden = () => NextResponse.json({ error: "لا تملك صلاحية اعتماد هذا الإصدار." }, { status: 403 });
 
 // Extracted content units awaiting human review.
 export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[id]/review">) {
@@ -32,7 +32,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
   const document = await findAccessibleDocument(user, id);
   if (!document) return NextResponse.json({ error: "Document not found." }, { status: 404 });
 
-  if (document.status !== "indexed" && !(await allowedToReview(user, id))) return forbidden();
+  if (!(document.status === "indexed" && document.reviewedBy && document.reviewedAt) && !(await allowedToReview(user, id))) return forbidden();
   try {
     return NextResponse.json(await aiService(`/documents/${id}/review`));
   } catch (err) {
@@ -64,11 +64,18 @@ export async function POST(request: Request, ctx: RouteContext<"/api/documents/[
     return NextResponse.json({ error: "units must be [{ unitId, content }]." }, { status: 400 });
   }
 
+  // Claim this draft once so simultaneous reviewers cannot overwrite each other.
+  const [claim] = await db.update(documents).set({ status: "indexing" })
+    .where(and(eq(documents.id, id), eq(documents.status, "pending_review"), reviewAccess(user)))
+    .returning({id:documents.id});
+  if (!claim) return NextResponse.json({ error: "Review already in progress." }, { status: 409 });
   try {
     await aiService(`/documents/${id}/review`, {
       json: { reviewerName: user.name, units },
     });
   } catch (err) {
+    await db.update(documents).set({status:"pending_review"})
+      .where(and(eq(documents.id,id),eq(documents.status,"indexing")));
     return failure(err);
   }
 

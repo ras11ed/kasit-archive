@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 
 import AppShell, { useApp } from '@/components/AppShell';
 import OriginalPreview from '@/components/OriginalPreview';
+import ArchiveControls, { type ArchiveDetails } from '@/components/ArchiveControls';
 import RichContent, { unitLabel, type ContentUnit } from '@/components/RichContent';
 import {
   api,
@@ -19,8 +20,7 @@ import {
   type DocumentStatus,
 } from '@/components/ui';
 
-export interface DocumentDetails {
-  id: string;
+export interface DocumentDetails extends ArchiveDetails {
   canReview: boolean;
   fileName: string;
   fileType: string;
@@ -31,7 +31,6 @@ export interface DocumentDetails {
   reviewedAt: string | null;
   uploadedBy: string;
   reviewedBy: string | null;
-  programs: { id: string; name: string }[];
 }
 
 // The approved text, as reviewers corrected it and as the assistant searches it.
@@ -176,17 +175,18 @@ function DocumentView({ id, onLoaded }: { id: string; onLoaded: (doc: DocumentDe
             </div>
           )}
 
-          {doc.status === 'indexed' && (
+          {doc.published && (
             <Notice tone="info">
               {t('المستند مؤرشف — اسأل «فِكر» عن محتواه.', 'Archived — ask Fikr about its content.')}
             </Notice>
           )}
 
+          <ArchiveControls doc={doc} />
           {error && <Notice>{error}</Notice>}
         </div>
 
         <div className="min-w-0 space-y-6">
-          {(doc.status === 'indexed' || doc.status === 'indexing') && <ApprovedText id={doc.id} />}
+          {doc.status === 'indexed' && <ApprovedText id={doc.id} />}
           <Card title={t('المستند الأصلي', 'Original document')}>
             <OriginalPreview id={doc.id} fileType={doc.fileType} fileName={doc.fileName} />
           </Card>
@@ -200,7 +200,7 @@ function DocumentPage() {
   const id = useSearchParams().get('docId') ?? '';
   const [assistant, setAssistant] = useState<{ id: string; name: string } | null>(null);
   const onLoaded = useCallback(
-    (doc: DocumentDetails) => setAssistant(doc.status === 'indexed' ? { id: doc.id, name: doc.fileName } : null),
+    (doc: DocumentDetails) => setAssistant(doc.published ? { id: doc.id, name: doc.fileName } : null),
     []
   );
 

@@ -4,6 +4,7 @@ import { useApp } from './AppShell';
 import { formatBytes, StatusBadge, type DocumentStatus } from './ui';
 
 export interface ArchiveFile {
+  revision: number;
   id: string;
   fileName: string;
   fileSize: number;
@@ -54,6 +55,7 @@ export function ArchiveFiles({ files, grid, stars, toggle }: {
                 <bdi title={file.fileName} className="block truncate font-bold">{file.fileName}</bdi>
                 <div className="mt-1 flex gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <span dir="ltr" className="shrink-0">{formatBytes(file.fileSize)}</span>
+                  {file.revision > 1 && <span className="shrink-0">{t('إصدار','v')} {file.revision}</span>}
                   <span className="truncate" title={file.programName}>{file.programName}</span>
                 </div>
               </div>

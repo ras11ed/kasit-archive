@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   ArrowDownWideNarrow, ChevronDown, ChevronRight, Files, Folder, FolderOpen, FolderTree,
-  HardDrive, LayoutGrid, List, Search, SlidersHorizontal, Star, UploadCloud, X,
+  HardDrive, LayoutGrid, List, Search, SlidersHorizontal, Star, UploadCloud, X, Trash2,
 } from 'lucide-react';
 import AppShell, { useApp, usePreference } from '@/components/AppShell';
 import { ArchiveFiles, type ArchiveFile } from '@/components/ArchiveFiles';
@@ -39,7 +39,7 @@ function FolderArt({ tone }: { tone: string }) {
 }
 
 function Dashboard() {
-  const { t, lang, me } = useApp();
+  const { t, lang, me, isAdmin } = useApp();
   const folder = useSearchParams().get('folder') ?? '';
   const [documents, setDocuments] = useState<ArchiveFile[] | null>(null);
   const [programs, setPrograms] = useState<Program[]>([]);
@@ -119,6 +119,8 @@ function Dashboard() {
         <button className={nav + (starred ? active : idle)} onClick={() => open('starred')}>
           <Star size={18} />{favorites}
         </button>
+        {(isAdmin || me?.programs.some(p=>p.role==='department_head')) &&
+          <Link className={nav + idle} href="/trash"><Trash2 size={18}/>{t('سلة المحذوفات','Trash')}</Link>}
         <h2 className={`mx-3 mt-6 mb-2 border-t border-slate-200 pt-5 font-bold dark:border-slate-800 ${muted}`}>{t('الأقسام الأكاديمية', 'Departments')}</h2>
         {departments.map((p, i) => {
           const id = p.departmentId;

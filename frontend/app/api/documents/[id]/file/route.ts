@@ -21,7 +21,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
     headers: {
       "content-type": document.fileType,
       "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(document.fileName)}`,
-      "cache-control": "private, max-age=300",
+      "cache-control": "private, no-store",
       "x-content-type-options": "nosniff",
     },
   });

@@ -1,11 +1,8 @@
 import { NextResponse } from "next/server";
-import { and, eq, inArray } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
-import { findAccessibleDocument, memberProgramIds } from "@/lib/access";
+import { publishedIds } from "@/lib/access";
 import { aiService, AiServiceError } from "@/lib/ai-service";
-import { db } from "@/lib/db";
-import { documentPrograms, documents } from "@/lib/db/schema";
 
 interface AgentAnswer {
   status: "answered" | "insufficient_evidence";
@@ -21,11 +18,21 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const message = typeof body?.message === "string" ? body.message.trim() : "";
   const documentId = typeof body?.documentId === "string" ? body.documentId : null;
+  if (!message || message.length > 3000 || (body?.documentId != null && !documentId)) {
+    return NextResponse.json({ error: "Invalid question or scope." }, { status: 400 });
+  }
+  const documentIds = await publishedIds(user, documentId);
+  if (!documentIds.length) return NextResponse.json({
+    reply: "لا توجد نسخة معتمدة متاحة للبحث. No approved version is available.",
+    status: "insufficient_evidence", sources: [],
+  });
+  const permitted = new Set(documentIds);
   // Recent exchanges, so follow-up questions can be understood (at most 3, trimmed).
   const history = (Array.isArray(body?.history) ? body.history : [])
     .filter((turn: unknown): turn is { question: string; answer: string } => {
-      const t = turn as { question?: unknown; answer?: unknown };
-      return typeof t?.question === "string" && typeof t?.answer === "string";
+      const t = turn as { question?: unknown; answer?: unknown; sourceIds?: unknown };
+      return typeof t?.question === "string" && typeof t?.answer === "string"
+        && Array.isArray(t.sourceIds) && t.sourceIds.length > 0 && t.sourceIds.every(id => permitted.has(id));
     })
     .slice(-3)
     .map((turn: { question: string; answer: string }) => ({
@@ -33,36 +40,12 @@ export async function POST(request: Request) {
       answer: turn.answer.slice(0, 2000),
     }));
 
-  if (!message || message.length > 3000) {
-    return NextResponse.json({ error: "Message must be 1–3000 characters." }, { status: 400 });
-  }
-
-  let documentIds: string[];
-
-  if (documentId) {
-    const document = await findAccessibleDocument(user, documentId);
-    if (!document) return NextResponse.json({ error: "Document not found." }, { status: 404 });
-    documentIds = document.status === "indexed" ? [document.id] : [];
-  } else {
-    const programIds = await memberProgramIds(user);
-    const rows =
-      programIds?.length === 0
-        ? []
-        : await db
-            .selectDistinct({ id: documents.id })
-            .from(documents)
-            .innerJoin(documentPrograms, eq(documentPrograms.documentId, documents.id))
-            .where(
-              and(
-                eq(documents.status, "indexed"),
-                programIds ? inArray(documentPrograms.programId, programIds) : undefined
-              )
-            );
-    documentIds = rows.map((row) => row.id);
-  }
-
   try {
-    const result = await aiService<AgentAnswer>("/ask", { json: { question: message, documentIds, history } });
+    const result = await aiService<AgentAnswer>("/ask", { json: { question: message, documentIds, history, viewerId:user.id } });
+    const current = new Set(await publishedIds(user, documentId));
+    if (documentIds.some(id => !current.has(id)) || result.sources.some(s => !permitted.has(s.documentId))) {
+      return NextResponse.json({ error: "تغيّرت النسخ المتاحة. أعد السؤال." }, {status:409});
+    }
     return NextResponse.json({ reply: result.answer, status: result.status, sources: result.sources });
   } catch (err) {
     if (err instanceof AiServiceError) {

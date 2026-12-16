@@ -5,6 +5,7 @@ import {
   varchar,
   text,
   bigint,
+  integer,
   timestamp,
   pgEnum,
   boolean,
@@ -175,6 +176,8 @@ export const userPrograms = pgTable(
 
 export const documents = pgTable("documents", {
   id: uuid("id").defaultRandom().primaryKey(),
+  archiveId: uuid("archive_id").defaultRandom().notNull(),
+  revision: integer("revision").default(1).notNull(),
 
   fileName: varchar("file_name", { length: 255 })
     .notNull(),
@@ -207,7 +210,19 @@ export const documents = pgTable("documents", {
   })
     .defaultNow()
     .notNull(),
-});
+}, table => [uniqueIndex("archive_revision").on(table.archiveId, table.revision)]);
+
+export const archiveEvents = pgTable("archive_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  archiveId: uuid("archive_id").notNull(),
+  documentId: uuid("document_id").notNull().references(() => documents.id),
+  programId: uuid("program_id").notNull().references(() => academicPrograms.id),
+  actorId: uuid("actor_id").notNull().references(() => users.id),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+  withdrawn: boolean("withdrawn").notNull(),
+  reason: text("reason"),
+  step: integer("step").notNull(),
+}, table => [uniqueIndex("archive_event_step").on(table.archiveId, table.programId, table.step)]);
 
 // ==========================================
 // DOCUMENT PROGRAMS

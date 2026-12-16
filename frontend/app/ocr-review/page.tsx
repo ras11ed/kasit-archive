@@ -12,6 +12,7 @@ import { api, buttonClass, Card, formatDate, Notice } from '@/components/ui';
 
 interface PendingDocument {
   id: string;
+  revision: number;
   fileName: string;
   fileType: string;
   programName: string;
@@ -201,7 +202,7 @@ function Review({ docId }: { docId: string | null }) {
                 : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900'
             }`}
           >
-            <div className="truncate font-bold">{d.fileName}</div>
+            <div className="truncate font-bold">{d.fileName} · {t('إصدار','v')} {d.revision}</div>
             <div className="truncate text-xs text-slate-500">
               {d.programName} · {formatDate(d.createdAt, lang)}
             </div>

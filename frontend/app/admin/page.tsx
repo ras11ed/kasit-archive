@@ -91,7 +91,7 @@ function PrepareAccount({ programs, reload }: { programs: Program[]; reload: () 
           </label>
         </fieldset>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm">{role === 'department_head' ? t('قراءة ورفع وبحث ومراجعة واعتماد', 'Read, upload, search, review and approve') : t('قراءة ورفع وبحث دون اعتماد', 'Read, upload and search without approval')}</p>
+          <p className="text-sm">{role === 'department_head' ? t('مراجعة واعتماد وسحب واستعادة ضمن البرامج المُدارة', 'Review, approve, withdraw and restore within managed programs') : t('قراءة وبحث ورفع واعتماد ملفاته بنفسه', 'Read, search, upload and approve own files')}</p>
           <button disabled={!programId || busy} className={buttonClass}>{busy ? t('جارٍ الحفظ…', 'Saving…') : t('تجهيز الحساب', 'Prepare account')}</button>
         </div>
         {error && <Notice>{error}</Notice>}

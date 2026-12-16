@@ -1,86 +1,34 @@
-import { NextResponse, connection } from "next/server";
-import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { NextResponse, connection } from 'next/server';
+import { sql } from 'drizzle-orm';
+import { requireUser } from '@/lib/auth';
+import { scope, UUID } from '@/lib/access';
+import { db } from '@/lib/db';
 
-import { requireUser } from "@/lib/auth";
-import { isAdmin, UUID, reviewAccess } from "@/lib/access";
-import { db } from "@/lib/db";
-import {
-  academicPrograms,
-  documentPrograms,
-  documents,
-  documentStatusEnum,
-  users,
-  userPrograms,
-} from "@/lib/db/schema";
-
-const reviewers = alias(users, "reviewers");
-
-type Status = (typeof documentStatusEnum.enumValues)[number];
-
-// Documents in the user's programs (all documents for administrators).
-// Optional filters: ?status=pending_review&programId=<uuid>
 export async function GET(request: Request) {
   await connection();
-
   const { user, error } = await requireUser();
   if (error) return error;
-
   const params = new URL(request.url).searchParams;
-  const status = params.get("status");
-  const programId = params.get("programId");
+  const status = params.get('status');
+  const programId = params.get('programId');
+  const view = params.get('view');
+  if (programId && !UUID.test(programId)) return NextResponse.json({ error: 'Invalid program ID.' }, { status: 400 });
 
-  if (programId && !UUID.test(programId)) {
-    return NextResponse.json({ error: "Invalid program ID." }, { status: 400 });
-  }
-  const filters: SQL[] = [];
-  if (!isAdmin(user)) filters.push(inArray(documentPrograms.programId,
-    db.select({ id: userPrograms.programId }).from(userPrograms).where(eq(userPrograms.userId, user.id))
-  ));
-  if (params.get("view") === "review") filters.push(reviewAccess(user));
-  if (programId) filters.push(eq(documentPrograms.programId, programId));
-  if (status && (documentStatusEnum.enumValues as readonly string[]).includes(status)) {
-    filters.push(eq(documents.status, status as Status));
-  }
-
-  if (params.get("view") === "picker") {
-    const rows = await db
-      .select({ id: documents.id, fileName: documents.fileName, status: documents.status })
-      .from(documents)
-      .innerJoin(documentPrograms, eq(documentPrograms.documentId, documents.id))
-      .where(and(...filters))
-      .groupBy(documents.id)
-      .orderBy(desc(documents.createdAt))
-      .limit(500);
-    return NextResponse.json({ documents: rows });
-  }
-
-  const rows = await db
-    .select({
-      id: documents.id,
-      fileName: documents.fileName,
-      canReview: reviewAccess(user),
-      fileType: documents.fileType,
-      fileSize: documents.fileSize,
-      status: documents.status,
-      processingError: documents.processingError,
-      createdAt: documents.createdAt,
-      reviewedAt: documents.reviewedAt,
-      programIds: sql<string[]>`json_agg(${academicPrograms.id})`,
-      programId: sql<string | null>`CASE WHEN count(*) = 1 THEN (array_agg(${academicPrograms.id}))[1] END`,
-      programName: sql<string>`string_agg(${academicPrograms.name}, ' · ' ORDER BY ${academicPrograms.name})`,
-      uploadedBy: users.name,
-      reviewedBy: reviewers.name,
-    })
-    .from(documents)
-    .innerJoin(documentPrograms, eq(documentPrograms.documentId, documents.id))
-    .innerJoin(academicPrograms, eq(academicPrograms.id, documentPrograms.programId))
-    .innerJoin(users, eq(users.id, documents.uploadedBy))
-    .leftJoin(reviewers, eq(reviewers.id, documents.reviewedBy))
-    .where(filters.length ? and(...filters) : undefined)
-    .groupBy(documents.id, users.name, reviewers.name)
-    .orderBy(desc(documents.createdAt))
-    .limit(500);
-
-  return NextResponse.json({ documents: rows });
+  const rows = await db.execute(sql`
+    select d.id, d.file_name as "fileName", d.file_type as "fileType", d.file_size::float8 as "fileSize",
+      d.status, d.processing_error as "processingError", d.created_at as "createdAt", d.reviewed_at as "reviewedAt",
+      d.revision, bool_or(a.can_review) as "canReview", bool_or(a.published) as published,
+      json_agg(p.id) as "programIds", case when count(*)=1 then (array_agg(p.id))[1] end as "programId",
+      string_agg(p.name, ' · ' order by p.name) as "programName", u.name as "uploadedBy", r.name as "reviewedBy"
+    from ${scope(user)} a join documents d on d.id=a.document_id
+    join academic_programs p on p.id=a.program_id join users u on u.id=d.uploaded_by
+    left join users r on r.id=d.reviewed_by
+    where not a.withdrawn and (a.published or d.status <> 'indexed')
+      ${view === 'review' ? sql`and a.can_review` : sql.empty()}
+      ${view === 'picker' ? sql`and a.published` : sql.empty()}
+      ${programId ? sql`and a.program_id=${programId}::uuid` : sql.empty()}
+      ${status ? sql`and d.status::text=${status}` : sql.empty()}
+    group by d.id,u.name,r.name order by d.created_at desc
+  `);
+  return NextResponse.json({documents: rows.rows});
 }

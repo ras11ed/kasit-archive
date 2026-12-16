@@ -74,7 +74,7 @@ export default function AppShell({
     { href: '/chat', label: t('فِكر', 'Fikr') },
     { href: '/dashboard', label: t('المستندات', 'Documents') },
     { href: '/upload', label: t('رفع مستند', 'Upload') },
-    ...(isAdmin || me?.programs.some(p => p.role === 'department_head')
+    ...(isAdmin || me?.programs.length
       ? [{ href: '/ocr-review', label: t('المراجعة', 'Review') }] : []),
     ...(isAdmin ? [{ href: '/admin', label: t('الإدارة', 'Admin') }] : []),
   ];

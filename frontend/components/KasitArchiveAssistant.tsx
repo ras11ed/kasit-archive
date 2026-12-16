@@ -125,7 +125,7 @@ export default function KasitArchiveAssistant() {
     const history = messages.flatMap((m, i) => {
       const reply = messages[i + 1];
       return m.role === 'user' && !m.attachment && m.scope === scope && reply?.role === 'assistant' && !reply.error
-        ? [{ question: m.content, answer: reply.content }]
+        ? [{ question: m.content, answer: reply.content, sourceIds: reply.sources?.map(s => s.documentId) ?? [] }]
         : [];
     });
 
