@@ -7,6 +7,11 @@ import { promisify } from "node:util";
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
 const bucket = process.env.R2_BUCKET_NAME;
+// Standalone Railway workers use a volume for fast reads and R2 for recovery.
+// Keep local runs isolated even when the developer has production credentials.
+function backupsEnabled() {
+  return process.env.FIKR_HOSTED === "1" || Boolean(process.env.RAILWAY_SERVICE_ID);
+}
 let client: S3Client;
 function storage() {
   const { R2_ACCESS_KEY_ID: accessKeyId, R2_SECRET_ACCESS_KEY: secretAccessKey, R2_ENDPOINT, R2_ACCOUNT_ID } = process.env;
@@ -23,7 +28,7 @@ function storage() {
 // Only regular files in the review directory are needed for approval and retry.
 // Store one atomic snapshot per document. Never unpack nested paths or links.
 export async function persist(id: string, folder: string) {
-  if (process.env.FIKR_HOSTED !== "1") return;
+  if (!backupsEnabled()) return;
   const files: [string, string][] = [];
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     if (entry.isFile()) files.push([entry.name, await readFile(join(folder, entry.name), "base64")]);
@@ -35,7 +40,7 @@ export async function persist(id: string, folder: string) {
 }
 
 export async function restore(id: string, root: string) {
-  if (process.env.FIKR_HOSTED !== "1") return null;
+  if (!backupsEnabled()) return null;
   const response = await storage().send(new GetObjectCommand({
     Bucket: bucket, Key: `fikr-results/v1/${id}.json.gz`,
   })).catch(error => {
