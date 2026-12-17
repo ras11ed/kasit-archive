@@ -17,8 +17,8 @@ function Upload() {
         <h1 className="text-2xl font-black">{t('رفع مستند', 'Upload document')}</h1>
         <p className="text-sm text-slate-500">
           {t(
-            'بعد استخراج النص، راجعه وصحّحه ثم اضغط «اعتماد وأرشفة». يمكنك اعتماد مستنداتك بنفسك.',
-            'After extraction, check and correct the text, then choose Approve and archive. You can approve your own uploads.'
+            'اختر الوجهة والملف، ثم راجع النص المستخرج قبل اعتماده.',
+            'Choose a destination and file, then review the extracted text before approval.'
           )}
         </p>
       </div>

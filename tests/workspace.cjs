@@ -95,18 +95,7 @@ const frontendRequire = require("node:module").createRequire(
   stub["./db/schema"] = stub["@/lib/db/schema"];
   stub["@/lib/access"] = load("lib/access");
   stub["./access"] = stub["@/lib/access"];
-  stub["@/lib/workspace"] = load("lib/workspace");
-  const { placement, courseFollowUp, supportingEvidence } = load(
-    "lib/quality-templates",
-  );
-  assert.deepEqual(
-    placement.map((x) => x.items.length),
-    [3, 6, 5, 4, 6],
-  );
-  assert.equal(new Set(placement.flatMap((x) => x.items)).size, 24);
-  assert.equal(courseFollowUp.items.length, 2);
-  assert.equal(supportingEvidence.length, 4);
-  const { suggestions } = stub["@/lib/workspace"];
+  const {suggestions}=load("lib/upload-suggestions");
   assert.equal(suggestions("قرار التسكين.pdf").type, "قرار تسكين مؤهل");
   assert.equal(
     suggestions("قرار تعديل نسب الادماج.pdf").type,
@@ -128,7 +117,6 @@ const frontendRequire = require("node:module").createRequire(
     term: "",
   });
   assert.equal(suggestions("خطة الفصل الثاني 2024-2025.pdf").term, "2");
-  stub["@/lib/workspace-db"] = load("lib/workspace-db");
   stub["@/lib/file-info"] = load("lib/file-info");
   const route = (n) => load("app/api/" + n + "/route");
   async function call(
@@ -197,26 +185,6 @@ const frontendRequire = require("node:module").createRequire(
       V = D + "/versions",
       chat = "ai/chat",
       A = "archive";
-    const create = {
-      action: "create",
-      title: "Course",
-      program: p,
-      kind: "course",
-      description: "",
-      term: "1",
-      year: "2026-2027",
-      assignee: null,
-      due: null,
-      target: null,
-      actual: null,
-      parent: null,
-      checklist: ["plan", "exam"],
-    };
-    await call("workspace", { ...create, kind: "standard" }, 409);
-    const item = (await call("workspace", create)).id;
-    assert.equal((await call("workspace")).items.length, 3);
-    const link = { action: "link", id: item, documentId: doc };
-    await call("workspace", link, 409);
     const savedDraft = await call(R, operation, 200, doc, "", "PATCH");
     assert.equal((await call(R)).edits.x, "abc");
     await call(R, operation, 409, doc, "", "PATCH");
@@ -229,19 +197,7 @@ const frontendRequire = require("node:module").createRequire(
       },
       409,
     );
-    const task = (
-      await call("workspace", {
-        ...create,
-        kind: "task",
-        title: "Check evidence",
-        checklist: [],
-      })
-    ).id;
-    const state = { action: "state", id: task, seq: 1, state: "done" };
-    await call("workspace", state);
-    await call("workspace", state, 409);
     actor.id = peer;
-    await call("workspace", { ...state, seq: 2 }, 409);
     await call(R, { x: "hidden" }, 403, doc, "", "PATCH");
     await call(D, null, 404);
     await call(R, { units: [] }, 404);
@@ -262,11 +218,6 @@ const frontendRequire = require("node:module").createRequire(
     await call(R, operation, 409, doc, "", "PATCH");
     await pg.query("update documents set status='indexed' where id=$1", [doc]);
     assert.equal((await call(D)).document.published, true);
-    await call("workspace", link);
-    assert.equal(
-      (await call("workspace")).items.find((x) => x.id === item).links[0],
-      doc,
-    );
     assert.equal(
       (await pg.query("select count(*)::int n from review_drafts")).rows[0].n,
       0,
@@ -295,16 +246,7 @@ const frontendRequire = require("node:module").createRequire(
       0,
     );
     assert.equal((await call(D)).document.versions.length, 2);
-    assert.equal(
-      (await call("workspace")).items.find((x) => x.id === item).links.length,
-      0,
-    );
-    await call("workspace", { ...link, documentId: v });
     await call(chat, { message: "test", save: true });
-    assert.match(
-      (await call(chat, { message: "Missing evidence?" })).reply,
-      /0\/2/,
-    );
     const saved = "ai/saved";
     const savedId = (await call(saved)).list[0].id;
     await call(saved, { id: savedId, action: "up" });
@@ -339,10 +281,6 @@ const frontendRequire = require("node:module").createRequire(
     assert.deepEqual(
       (await call("insights", null, 200, doc, "?q=assigned")).ids,
       [],
-    );
-    assert.equal(
-      (await call("workspace")).items.find((x) => x.id === item).links.length,
-      0,
     );
     await call(D, null, 404);
     await call(D, null, 404, v);
@@ -398,7 +336,7 @@ const frontendRequire = require("node:module").createRequire(
       [doctor],
     );
     await call(chat, { message: "test" }, 429);
-    console.log("Archive and workspace API tests passed");
+    console.log("Archive API tests passed");
     await pg.close();
   })().catch((e) => {
     console.log(

@@ -1,279 +1,113 @@
-'use client';
-import Image from 'next/image';
-import { useState } from 'react';
-import Link from 'next/link';
-
+"use client";
+import Image from "next/image";
+import { ArrowLeft, LockKeyhole, Moon, Sun } from "lucide-react";
+import { usePreference } from "./AppShell";
 export default function LandingView() {
-  const [lang, setLang] = useState<'ar' | 'en'>('en');
-  const [theme, setTheme] = useState<'dark' | 'light'>('light');
-
-  const isRtl = lang === 'ar';
-  const isDark = theme === 'dark';
-
-  const styleConfig = {
-    overlayBg: isDark 
-      ? 'linear-gradient(135deg, rgba(2, 6, 23, 0.88) 0%, rgba(15, 23, 42, 0.82) 100%)' 
-      : 'linear-gradient(135deg, rgba(255, 255, 255, 0.68) 0%, rgba(239, 246, 255, 0.58) 100%)',
-    cardBg: isDark 
-      ? 'rgba(15, 23, 42, 0.78)' 
-      : 'rgba(255, 255, 255, 0.85)',
-    cardBorder: isDark
-      ? '1px solid rgba(255, 255, 255, 0.12)'
-      : '1px solid rgba(255, 255, 255, 0.9)',
-    textPrimary: isDark ? '#f8fafc' : '#0f172a',
-    textSecondary: isDark ? '#94a3b8' : '#475569',
-    primaryBlue: '#2563eb',
-    inputBg: isDark ? 'rgba(2, 6, 23, 0.7)' : '#f8fafc',
-    inputBorder: isDark ? '#334155' : '#cbd5e1',
-    shadow: isDark
-      ? '0 20px 40px rgba(0, 0, 0, 0.6)'
-      : '0 15px 35px rgba(37, 99, 235, 0.08)'
-  };
-
+  const [lang, setLang] = usePreference<"ar" | "en">("lang", "ar");
+  const [theme, setTheme] = usePreference<"dark" | "light">("theme", "light");
+  const ar = lang === "ar",
+    dark = theme === "dark";
+  const t = (a: string, b: string) => (ar ? a : b);
+  const school = t(
+    "كلية الملك عبدالله الثاني لتكنولوجيا المعلومات",
+    "King Abdullah II School of Information Technology",
+  );
+  const university = t("الجامعة الأردنية", "University of Jordan");
   return (
-    <div style={{
-      height: '100vh',
-      maxHeight: '100vh',
-      color: styleConfig.textPrimary,
-      fontFamily: isRtl ? "'Cairo', sans-serif" : "'Plus Jakarta Sans', sans-serif",
-      direction: isRtl ? 'rtl' : 'ltr',
-      margin: 0,
-      padding: 0,
-      boxSizing: 'border-box',
-      display: 'flex',
-      flexDirection: 'column',
-      justifyContent: 'space-between',
-      position: 'relative',
-      overflow: 'hidden',
-      transition: 'all 0.3s ease'
-    }}>
-
-      <style jsx global>{`
-        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
-        
-        html, body {
-          margin: 0;
-          padding: 0;
-          overflow: hidden;
-          height: 100%;
-        }
-
-        input::placeholder {
-          color: ${isDark ? '#64748b' : '#94a3b8'} !important;
-        }
-
-        input:focus {
-          border-color: #2563eb !important;
-          box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.25) !important;
-          background-color: ${isDark ? 'rgba(15, 23, 42, 0.9)' : '#ffffff'} !important;
-        }
-      `}</style>
-
-      {/* خلفية المبنى */}
-      <div style={{
-        position: 'absolute',
-        top: 0, left: 0, right: 0, bottom: 0,
-        backgroundImage: 'url(/kasit-bg.jpg.webp)',
-        backgroundSize: 'cover',
-        backgroundPosition: 'center 35%',
-        filter: isDark ? 'brightness(0.55) contrast(1.15)' : 'brightness(1) contrast(1)',
-        zIndex: 1,
-        transition: 'all 0.3s ease'
-      }} />
-
-      <div style={{
-        position: 'absolute',
-        top: 0, left: 0, right: 0, bottom: 0,
-        background: styleConfig.overlayBg,
-        backdropFilter: 'blur(2px)',
-        zIndex: 2,
-        transition: 'all 0.3s ease'
-      }} />
-
-      {/* الشريط العلوي */}
-      <header style={{
-        position: 'relative',
-        zIndex: 10,
-        padding: '12px 48px',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        backgroundColor: styleConfig.cardBg,
-        backdropFilter: 'blur(16px)',
-        borderBottom: styleConfig.cardBorder,
-        boxShadow: '0 2px 10px rgba(0,0,0,0.03)',
-        transition: 'all 0.3s ease'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{
-            width: '38px', height: '38px', borderRadius: '10px',
-            backgroundColor: '#ffffff',
-            border: '1px solid #cbd5e1', padding: '3px',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 2px 6px rgba(0,0,0,0.04)'
-          }}>
-            <Image width={42} height={42} src="/uj-logo.png.jfif" alt="UJ" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-          </div>
-          <div>
-            <span style={{ fontSize: '16px', fontWeight: '800', color: styleConfig.textPrimary, display: 'block', letterSpacing: '-0.3px' }}>
-              KASIT ARCHIVE
-            </span>
-            <span style={{ fontSize: '11px', color: styleConfig.primaryBlue, fontWeight: '700' }}>
-              {isRtl ? 'الجامعة الأردنية' : 'The University of Jordan'}
-            </span>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <button 
-            onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}
-            style={{
-              padding: '6px 12px', borderRadius: '8px',
-              backgroundColor: styleConfig.inputBg,
-              border: `1px solid ${styleConfig.inputBorder}`, 
-              color: styleConfig.textPrimary,
-              fontSize: '12px', fontWeight: '700', cursor: 'pointer'
-            }}
-          >
-            <span>{isDark ? (isRtl ? 'فاتح' : 'Light') : (isRtl ? 'داكن' : 'Dark')}</span>
-          </button>
-
-          <button 
-            onClick={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
-            style={{
-              padding: '6px 14px', borderRadius: '8px',
-              backgroundColor: styleConfig.inputBg,
-              border: `1px solid ${styleConfig.inputBorder}`, 
-              color: styleConfig.textPrimary,
-              fontSize: '12px', fontWeight: '700', cursor: 'pointer'
-            }}
-          >
-            {isRtl ? 'English' : 'العربية'}
-          </button>
-        </div>
-      </header>
-
-      {/* الجسم الرئيسي */}
-      <main style={{
-        position: 'relative',
-        zIndex: 10,
-        flex: 1,
-        display: 'grid',
-        gridTemplateColumns: '1fr 390px',
-        alignItems: 'center',
-        padding: '0 60px',
-        gap: '48px',
-        maxWidth: '1280px',
-        margin: '0 auto',
-        width: '100%'
-      }}>
-        
-        <div style={{ textAlign: isRtl ? 'right' : 'left' }}>
-          <div style={{
-            display: 'inline-block', padding: '5px 14px',
-            borderRadius: '20px', 
-            backgroundColor: isDark ? 'rgba(37, 99, 235, 0.25)' : '#dbeafe',
-            border: isDark ? '1px solid rgba(59, 130, 246, 0.4)' : '1px solid #bfdbfe', 
-            marginBottom: '16px',
-            fontSize: '12px', color: isDark ? '#60a5fa' : styleConfig.primaryBlue, fontWeight: '800'
-          }}>
-            {isRtl ? 'كلية الملك عبدالله الثاني لتكنولوجيا المعلومات' : 'King Abdullah II School of Information Technology'}
-          </div>
-
-          <h1 style={{
-            fontSize: '54px', fontWeight: '900', color: styleConfig.textPrimary, margin: '0 0 14px 0',
-            lineHeight: '1.05', letterSpacing: '-1.5px',
-            textShadow: isDark ? '0 4px 16px rgba(0,0,0,0.8)' : '0 2px 8px rgba(255,255,255,0.9)'
-          }}>
-            KASIT <span style={{ color: styleConfig.primaryBlue }}>ARCHIVE</span>
-          </h1>
-
-          <p style={{
-            fontSize: '15px', color: styleConfig.textSecondary,
-            lineHeight: '1.6', maxWidth: '520px', fontWeight: '600', margin: 0
-          }}>
-            {isRtl 
-              ? 'المنصة المؤسسية الموحدة للأرشيف الأكاديمي وضمان الجودة، لإدارة الاعتمادات والوثائق الجامعية.' 
-              : 'Unified institutional academic archiving and quality assurance platform for KASIT accreditation and documentation.'}
-          </p>
-        </div>
-
-        {/* نموذج تسجيل الدخول الموحد */}
-        <div style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
-          <div style={{
-            width: '100%',
-            backgroundColor: styleConfig.cardBg,
-            border: styleConfig.cardBorder,
-            borderRadius: '20px',
-            padding: '24px 26px',
-            backdropFilter: 'blur(20px)',
-            boxShadow: styleConfig.shadow,
-            transition: 'all 0.3s ease'
-          }}>
-            
-            <div style={{ textAlign: 'center', marginBottom: '16px' }}>
-              <Image width={42} height={42} src="/uj-logo.png.jfif" alt="UJ" style={{ width: '42px', height: 'auto', marginBottom: '6px' }} />
-              <h2 style={{ fontSize: '16px', fontWeight: '800', color: styleConfig.textPrimary, margin: 0 }}>
-                {isRtl ? 'بوابة تسجيل الدخول الموحدة' : 'Portal Login'}
-              </h2>
+    <div className={dark ? "dark" : ""} dir={ar ? "rtl" : "ltr"} lang={lang}>
+      <main className="university-line grid min-h-dvh bg-white text-[#102f4b] lg:grid-cols-[minmax(420px,44%)_1fr] dark:bg-[#081726] dark:text-slate-100">
+        <div className="flex flex-col px-6 py-6 sm:px-12 lg:px-[4vw] lg:py-10">
+          <header className="flex items-center gap-3">
+            <Image
+              unoptimized
+              src="/uj-logo.png.jfif"
+              width={52}
+              height={52}
+              alt={university}
+              className="rounded-xl bg-white object-contain"
+            />
+            <div>
+              <p className="text-base font-black">{university}</p>
+              <p
+                className="mt-0.5 text-[11px] font-bold tracking-[.16em] text-blue-600 dark:text-blue-300"
+                dir="ltr"
+              >
+                KASIT ARCHIVE
+              </p>
             </div>
-
-            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Auth0 needs full navigation */}
+            <button
+              className="campus-tool ms-auto text-sm font-bold"
+              onClick={() => setLang(ar ? "en" : "ar")}
+            >
+              {ar ? "EN" : "عربي"}
+            </button>
+            <button
+              className="campus-tool"
+              aria-label={t("المظهر", "Theme")}
+              onClick={() => setTheme(dark ? "light" : "dark")}
+            >
+              {dark ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+          </header>
+          <div className="mx-auto my-auto w-full max-w-md py-14">
+            <div className="mb-6 h-1 w-12 rounded bg-[#be9959]" />
+            <h1 className="text-3xl leading-snug font-black sm:text-4xl">
+              {t("الأرشيف الأكاديمي", "Academic archive")}
+            </h1>
+            <p className="mt-3 text-base leading-8 font-semibold text-slate-600 dark:text-slate-300">
+              {school}
+            </p>
+            <p className="mt-5 max-w-sm text-sm leading-7 text-slate-500 dark:text-slate-400">
+              {t(
+                "سجّل الدخول لرفع المستندات ومراجعتها والبحث في الأرشيف مع فِكر.",
+                "Sign in to upload and review documents, or search the archive with Fikr.",
+              )}
+            </p>
             <a
               href="/auth/login"
-              style={{
-                display: 'block', textAlign: 'center', textDecoration: 'none',
-                padding: '11px', borderRadius: '8px',
-                backgroundColor: styleConfig.primaryBlue, color: '#fff',
-                fontSize: '13px', fontWeight: '800',
-                boxShadow: '0 4px 14px rgba(37, 99, 235, 0.3)'
-              }}
+              className="mt-8 flex w-full items-center justify-between rounded-xl bg-[#102f4b] px-5 py-4 text-base font-extrabold text-white shadow-sm transition hover:bg-blue-700 dark:bg-blue-600"
             >
-              {isRtl ? 'تسجيل الدخول للنظام ←' : 'Sign In to System →'}
+              {t("تسجيل الدخول", "Sign in")}
+              <ArrowLeft size={20} className="ltr:rotate-180" />
             </a>
-
-
-            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Auth0 needs full navigation */}
-            <a href="/auth/login?screen_hint=signup" className="mt-3 block text-center text-sm font-bold text-blue-600">{isRtl ? 'تفعيل حساب جديد' : 'Activate a new account'}</a>
-            <div style={{ textAlign: 'center', marginTop: '12px' }}>
-              <span style={{ fontSize: '10px', color: styleConfig.textSecondary, fontWeight: '700' }}>
-                {isRtl ? 'استخدم البريد المسجّل لدى المدير، ثم أكّده وسجّل الدخول.' : 'Use the email registered by your administrator, verify it, then sign in.'}
-              </span>
+            <a
+              href="/auth/login?screen_hint=signup"
+              className="mt-3 block rounded-xl border border-slate-200 p-3 text-center text-sm font-bold transition hover:bg-blue-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              {t("تفعيل حساب جديد", "Activate a new account")}
+            </a>
+          </div>
+          <footer className="flex items-center gap-2 text-xs leading-6 text-slate-500 dark:text-slate-400">
+            <LockKeyhole size={15} />
+            {t(
+              "الدخول مخصّص لأصحاب الحسابات المخوّلة.",
+              "Access is limited to authorized accounts.",
+            )}
+          </footer>
+        </div>
+        <div className="relative min-h-56 overflow-hidden bg-[#102f4b] lg:min-h-full">
+          <Image
+            unoptimized
+            priority
+            fill
+            src="/kasit-bg.jpg.webp"
+            alt={school}
+            className="object-cover object-[42%_center]"
+          />
+          <div className="absolute inset-0 bg-linear-to-t from-[#071f37]/95 via-[#102f4b]/5 to-transparent" />
+          <div className="absolute inset-x-0 bottom-0 flex items-center gap-4 p-7 text-white sm:p-12">
+            <span className="h-10 w-1 bg-[#e4bb77]" />
+            <div>
+              <strong className="block text-2xl font-extrabold tracking-wide">
+                KASIT
+              </strong>
+              <p className="text-sm text-white/90">
+                {t("الجامعة الأردنية · عمّان", "University of Jordan · Amman")}
+              </p>
             </div>
-
           </div>
         </div>
-
       </main>
-
-      {/* الفوتر */}
-      <footer style={{
-        position: 'relative',
-        zIndex: 10,
-        padding: '12px 48px 16px 48px',
-        backgroundColor: styleConfig.cardBg,
-        borderTop: styleConfig.cardBorder,
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '12px',
-        fontSize: '11px',
-        color: styleConfig.textSecondary,
-        backdropFilter: 'blur(16px)',
-        transition: 'all 0.3s ease'
-      }}>
-        <div style={{ display: 'flex', gap: '20px' }}>
-          <Link href="#" style={{ color: styleConfig.textSecondary, textDecoration: 'none', fontWeight: '700' }}>{isRtl ? 'عن النظام' : 'About'}</Link>
-          <Link href="#" style={{ color: styleConfig.textSecondary, textDecoration: 'none', fontWeight: '700' }}>{isRtl ? 'الشروط والخصوصية' : 'Terms & Privacy'}</Link>
-        </div>
-        <div style={{ fontWeight: '700' }}>
-          {isRtl 
-            ? 'جميع الحقوق محفوظة © 2026 - كلية الملك عبدالله الثاني لتكنولوجيا المعلومات' 
-            : 'All rights reserved © 2026 - KASIT, The University of Jordan'}
-        </div>
-      </footer>
-
     </div>
   );
 }

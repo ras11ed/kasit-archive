@@ -9,7 +9,7 @@ const cairo = Cairo({
 
 export const metadata: Metadata = {
   title: "KASIT ARCHIVE",
-  description: "نظام أرشفة المستندات ومعالجة الاعتماد الأكاديمي",
+  description: "الأرشيف الأكاديمي لكلية الملك عبدالله الثاني لتكنولوجيا المعلومات في الجامعة الأردنية",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

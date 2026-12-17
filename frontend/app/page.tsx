@@ -39,7 +39,7 @@ async function HomeContent() {
             {error.message}
           </p>
 
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Auth0 needs full navigation */}
+          { }
           <a
             href="/auth/logout"
             className="rounded-lg bg-gray-700 px-6 py-3 text-white"

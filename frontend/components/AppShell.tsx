@@ -1,23 +1,13 @@
 "use client";
 import {
-  Bell,
-  BookOpen,
-  CalendarDays,
-  ChartNoAxesCombined,
   CheckSquare,
   Files,
   FileUp,
-  GraduationCap,
-  Home,
-  Languages,
   LogOut,
-  Menu,
   Moon,
   ShieldCheck,
   Sparkles,
   Sun,
-  Users,
-  Workflow,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -123,124 +113,116 @@ export default function AppShell({
     ? `/chat?docId=${assistantDocument.id}`
     : "/chat";
 
-  const [open, setOpen] = useState(false);
   const nav = [
-    ["/overview", t("نظرة عامة", "Overview"), Home],
-    ["/dashboard", t("مكتبة الملفات", "Library"), Files],
-    ["/folders", t("مجلدات البرامج", "Folders"), BookOpen],
+    ["/dashboard", t("المستندات", "Documents"), Files],
     ["/upload", t("رفع مستند", "Upload"), FileUp],
     ["/ocr-review", t("المراجعة", "Review"), CheckSquare],
-    ["/chat", t("فِكر", "Fikr"), Sparkles],
-    ["/quality", t("ضمان الجودة", "Quality"), ShieldCheck],
-    ["/courses", t("ملفات المساقات", "Courses"), GraduationCap],
-    ["/committees", t("اللجان والقرارات", "Committees"), Users],
-    ["/tasks", t("المهام والتقويم", "Planner"), CalendarDays],
-    ["/reports", t("التقارير والمقارنة", "Reports"), ChartNoAxesCombined],
-    ["/activity", t("الإشعارات والنشاط", "Activity"), Bell],
-    ["/guide", t("دليل الاستخدام", "User guide"), BookOpen],
     ...(isAdmin
-      ? [["/admin", t("الإدارة", "Administration"), Workflow] as const]
+      ? [["/admin", t("الإدارة", "Admin"), ShieldCheck] as const]
       : []),
   ] as const;
-
-  const main = ["/dashboard", "/upload", "/ocr-review", "/chat"];
-  const links = (extra: boolean) =>
-    nav
-      .filter(([href]) => main.includes(href) !== extra)
-      .map(([href, label, Icon]) => (
-        <Link
-          key={href}
-          href={href === "/chat" ? chatLink : href}
-          onClick={() => setOpen(false)}
-          aria-current={pathname === href ? "page" : undefined}
-          className={
-            "flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-bold " +
-            (pathname === href
-              ? "bg-blue-600 text-white"
-              : "hover:bg-blue-500/10")
-          }
-        >
-          <Icon size={17} className={extra ? "" : "hidden xl:block"} />
-          {label}
-        </Link>
-      ));
+  const profile = me?.user.name || me?.user.email || "";
   return (
     <Context.Provider value={{ lang, t, me, isAdmin }}>
       <div
         dir={lang === "ar" ? "rtl" : "ltr"}
-        className="flex h-dvh flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100"
+        className="campus flex h-dvh flex-col text-slate-900 dark:bg-slate-950 dark:text-slate-100"
       >
-        <header className="relative z-40 flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-3 py-2 sm:px-6 lg:gap-3 dark:border-slate-800 dark:bg-slate-900 print:hidden">
-          <Link href="/dashboard" className="flex items-center gap-2 pe-3">
-            <Image
-              src="/uj-logo.png.jfif"
-              width={40}
-              height={40}
-              alt="UJ"
-              className="rounded-xl bg-white"
-            />
-            <span className="text-sm font-black">
-              KASIT ARCHIVE
-              <small className="block text-blue-600 dark:text-blue-300">
-                {t("الجامعة الأردنية", "University of Jordan")}
-              </small>
-            </span>
-          </Link>
-          <nav className="order-last flex w-full overflow-x-auto lg:order-none lg:w-auto">
-            {links(false)}
-          </nav>
-          <div className="relative max-lg:ms-auto">
-            <button
-              aria-expanded={open}
-              onClick={() => setOpen(!open)}
-              className="flex items-center gap-2 rounded-xl p-2 text-sm font-bold hover:bg-blue-500/10"
+        <header className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 print:hidden">
+          <div className="mx-auto flex max-w-[1640px] flex-wrap items-center gap-x-3 px-3 sm:px-6 lg:gap-x-6 lg:px-8">
+            <Link
+              href="/dashboard"
+              className="flex items-center gap-2 py-3 lg:py-4"
             >
-              <Menu size={19} />
-              <span className="hidden sm:inline">{t("المزيد", "More")}</span>
-            </button>
-            {open && (
-              <>
-                <button
-                  aria-label={t("إغلاق", "Close")}
-                  className="fixed inset-0 z-10"
-                  onClick={() => setOpen(false)}
-                />
-                <nav
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setOpen(false);
-                  }}
-                  className="absolute end-0 top-full z-20 mt-2 max-h-[70vh] w-56 overflow-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xl max-sm:fixed max-sm:end-2 max-sm:top-12 dark:border-slate-700 dark:bg-slate-900"
+              <Image
+                unoptimized
+                src="/uj-logo.png.jfif"
+                width={46}
+                height={46}
+                alt={t("الجامعة الأردنية", "University of Jordan")}
+                className="size-9 rounded-lg bg-white object-contain sm:size-11"
+              />
+              <span className="leading-tight">
+                <strong className="block text-[13px] font-black tracking-tight text-[#102f4b] sm:text-base dark:text-white">
+                  KASIT ARCHIVE
+                </strong>
+                <span className="mt-1 block text-[11px] font-bold text-slate-500 dark:text-slate-300">
+                  {t("الجامعة الأردنية", "University of Jordan")}
+                </span>
+              </span>
+            </Link>
+            <nav
+              aria-label={t("التنقل الرئيسي", "Main navigation")}
+              className="order-last flex w-full items-stretch justify-between gap-1 border-t border-slate-100 lg:order-none lg:w-auto lg:gap-3 lg:self-stretch lg:border-0 dark:border-slate-800"
+            >
+              {nav.map(([href, label, Icon]) => {
+                const current =
+                  href === pathname ||
+                  (href === "/dashboard" &&
+                    ["/document", "/trash"].includes(pathname));
+                return (
+                  <Link
+                    key={href}
+                    href={href}
+                    aria-current={current ? "page" : undefined}
+                    className={
+                      "flex items-center justify-center gap-1.5 border-b-[3px] px-1 py-3 text-[12px] font-bold transition-colors sm:px-3 sm:text-sm " +
+                      (current
+                        ? "border-[#bf9653] text-blue-800 dark:text-blue-200"
+                        : "border-transparent text-slate-500 hover:text-blue-700 dark:text-slate-300")
+                    }
+                  >
+                    <Icon size={17} className="hidden sm:block" />
+                    {label}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="ms-auto flex items-center gap-1 text-xs font-bold sm:gap-2">
+              <Link
+                href={chatLink}
+                aria-current={chat ? "page" : undefined}
+                title={
+                  assistantDocument?.name ??
+                  t("مساعد الأرشيف", "Archive assistant")
+                }
+                className="me-1 inline-flex items-center gap-2 rounded-full bg-[#102f4b] px-3 py-2 text-sm font-extrabold text-white transition hover:bg-[#19516c] sm:px-5 sm:py-2.5 dark:ring-1 dark:ring-[#d0af76]"
+              >
+                <Sparkles size={17} className="text-[#f5cf88]" />
+                {t("فِكر", "Fikr")}
+              </Link>
+              <button
+                className="campus-tool"
+                onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+                aria-label={t("English", "العربية")}
+              >
+                {t("EN", "عربي")}
+              </button>
+              <button
+                className="campus-tool"
+                aria-label={t("تغيير المظهر", "Change theme")}
+                onClick={() => setTheme(dark ? "light" : "dark")}
+              >
+                {dark ? <Sun size={17} /> : <Moon size={17} />}
+              </button>
+              {profile && (
+                <span
+                  title={me?.user.email}
+                  className="ms-1 hidden max-w-40 truncate border-s border-slate-200 ps-4 text-slate-600 xl:block dark:text-slate-300"
                 >
-                  {links(true)}
-                </nav>
-              </>
-            )}
-          </div>
-          <div className="flex items-center gap-1 text-xs font-bold lg:ms-auto [&>*]:rounded-lg [&>*]:p-2 [&>*:hover]:bg-blue-500/10">
-            <span className="hidden max-w-44 truncate text-slate-500 xl:block">
-              {me?.user.email}
-            </span>
-            <button
-              aria-label={t("المظهر", "Theme")}
-              onClick={() => setTheme(dark ? "light" : "dark")}
-            >
-              {dark ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-            <button
-              className="flex items-center gap-1"
-              onClick={() => setLang(lang === "ar" ? "en" : "ar")}
-            >
-              <Languages size={16} className="hidden sm:block" />
-              {t("EN", "عربي")}
-            </button>
-            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Auth0 needs full navigation */}
-            <a
-              href="/auth/logout"
-              aria-label={t("خروج", "Log out")}
-              className="text-red-500"
-            >
-              <LogOut size={18} />
-            </a>
+                  <bdi>{profile}</bdi>
+                </span>
+              )}
+              { }
+              <a
+                className="campus-tool text-red-700 dark:text-red-300"
+                href="/auth/logout"
+                title={t("خروج", "Sign out")}
+                aria-label={t("خروج", "Sign out")}
+              >
+                <LogOut size={17} />
+              </a>
+            </div>
           </div>
         </header>
         <main
@@ -251,9 +233,9 @@ export default function AppShell({
           ) : (
             <div
               className={
-                "mx-auto w-full p-3 pb-14 sm:p-6 " +
+                "mx-auto w-full px-3 py-5 pb-12 sm:px-6 sm:py-8 lg:px-8 " +
                 (["/dashboard", "/ocr-review"].includes(pathname)
-                  ? "max-w-[1580px]"
+                  ? "max-w-[1640px]"
                   : "max-w-7xl")
               }
             >

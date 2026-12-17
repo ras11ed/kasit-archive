@@ -21,7 +21,7 @@ interface Program {
   canUpload: boolean;
 }
 
-const tones = ['text-blue-500', 'text-teal-500', 'text-violet-500', 'text-amber-500'];
+const tones = ['text-blue-500', 'text-[#408a89]', 'text-[#627b94]', 'text-[#be9655]'];
 const control = 'inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-200 px-2 py-2 text-xs font-bold hover:bg-slate-50 sm:px-3 max-sm:[&_svg]:hidden dark:border-slate-700 dark:hover:bg-slate-800';
 const active = 'bg-blue-100/80 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300';
 const idle = 'text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800';
@@ -29,7 +29,7 @@ const nav = 'flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-start te
 const muted = 'text-xs text-slate-500 dark:text-slate-400';
 
 function FolderArt({ tone }: { tone: string }) {
-  return <svg viewBox="0 0 52 44" className={`w-12 transition-transform group-hover:-translate-y-1 ${tone}`} aria-hidden>
+  return <svg viewBox="0 0 52 44" className={`w-10 transition-transform group-hover:-translate-y-1 ${tone}`} aria-hidden>
     <path fill="currentColor" d="M2 8Q2 3 7 3H19L25 9H45Q50 9 50 14V36Q50 41 45 41H7Q2 41 2 36Z" />
     <rect x="6" y="12" width="40" height="25" rx="3" fill="white" />
     <rect x="8" y="15" width="36" height="20" rx="2" fill="#e2e8f0" />
@@ -82,7 +82,7 @@ function Dashboard() {
   const program = programs.find(p => p.id === folder);
   const department = departments.find(p => p.departmentId === (program?.departmentId ?? folder));
   const starred = folder === 'starred';
-  const root = t('ملفاتي', 'My files');
+  const root = t('مكتبة المستندات', 'Document library');
   const favorites = t('المفضلة', 'Starred');
   const title = starred ? favorites : program?.name ?? (department ? departmentName(department) : root);
   const all = documents ?? [];
@@ -91,6 +91,7 @@ function Dashboard() {
     department ? filesUnder(programsOf(department.departmentId)) : all;
   const keyword = query.trim().toLowerCase();
   const [matches,setMatches]=useState<{q:string;ids:string[];failed?:boolean}>();
+  const [dates,showDates]=useState(false);
   const [from,setFrom]=useState('');
   const [until,setUntil]=useState('');
   useEffect(()=>{
@@ -112,16 +113,16 @@ function Dashboard() {
   function open(id = '', parent?: string) {
     if (id !== folder) window.history.pushState(null, '', id ? '/dashboard?folder=' + encodeURIComponent(id) : '/dashboard');
     setQuery('');
-    setFilter('all');
+    setFilter('all');setFrom('');setUntil('');showDates(false);
     setTree(false);
     if (parent) setExpanded(prev => ({ ...prev, [parent]: true }));
   }
 
   return (
     <div className="flex items-start gap-5 pb-16 [&_button]:cursor-pointer">
-      <aside className={`${tree ? 'block' : 'hidden'} w-60 shrink-0 py-2 max-lg:w-full lg:sticky lg:top-4 lg:block lg:max-h-[90vh] lg:overflow-y-auto`}>
+      <aside className={`${tree ? 'block' : 'hidden'} w-60 shrink-0 rounded-2xl border border-slate-200 bg-white px-2 py-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 max-lg:w-full lg:sticky lg:top-4 lg:block lg:max-h-[90vh] lg:overflow-y-auto`}>
         <div className="mb-5 flex items-center gap-2 px-3 font-extrabold">
-          <HardDrive size={20} className="text-blue-500" /> {t('مساحة العمل', 'Workspace')}
+          <HardDrive size={20} className="text-blue-500" /> {t('الأرشيف الأكاديمي', 'Academic archive')}
           <button onClick={() => setTree(false)} aria-label={t('إغلاق', 'Close')} className="ms-auto lg:hidden"><X size={20} /></button>
         </div>
         <button className={nav + (!folder ? active : idle)} onClick={() => open()}>
@@ -157,13 +158,13 @@ function Dashboard() {
       </aside>
 
       <section className={`min-h-[76vh] min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-slate-900 ${tree ? 'max-lg:hidden' : ''}`}>
-        <div className="mb-6 flex flex-wrap items-center gap-3">
+        <div className="mb-5 flex flex-wrap items-center gap-3 border-b border-slate-100 pb-5 dark:border-slate-800">
           <button className={control + ' lg:hidden'} onClick={() => setTree(true)}><FolderTree size={16} />{t('المجلدات', 'Folders')}</button>
-          <label className="order-last flex w-full items-center gap-3 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-500 focus-within:ring-2 focus-within:ring-blue-400 sm:order-none sm:max-w-lg sm:flex-1 dark:bg-slate-800 dark:text-slate-300">
+          <label className="order-last flex w-full items-center gap-3 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-500 focus-within:ring-2 focus-within:ring-blue-400 sm:order-none sm:max-w-2xl sm:flex-1 dark:bg-slate-800 dark:text-slate-300">
             <Search size={18} />
             <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder={t('الاسم أو المحتوى أو التصنيف…', 'Name, contents or metadata…')} aria-label={t('بحث', 'Search')} className="min-w-0 flex-1 bg-transparent text-slate-900 outline-none dark:text-white" />
           </label>
-          <Link href={department ? '/upload?folder=' + folder : '/upload'} className="ms-auto inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
+          <Link href={department ? '/upload?folder=' + folder : '/upload'} className="ms-auto inline-flex items-center gap-2 rounded-xl bg-blue-800 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
             <UploadCloud size={18} />{t('رفع مستند', 'Upload')}
           </Link>
         </div>
@@ -176,6 +177,7 @@ function Dashboard() {
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-extrabold tracking-tight"><bdi>{title}</bdi></h1>
           <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={control+((dates||from||until)?" "+active:"")} aria-expanded={dates} onClick={()=>showDates(!dates)}>{t("التاريخ","Date")}{(from||until)?" •":""}</button>
             <label className={control}>
               <SlidersHorizontal size={15} />
               <select aria-label={t('الحالة', 'Status')} value={filter} onChange={e => setFilter(e.target.value)} className="cursor-pointer bg-white dark:bg-slate-900">
@@ -207,7 +209,7 @@ function Dashboard() {
               const count = filesUnder(f.children).length;
               return <button key={f.id} onClick={() => open(f.id, f.children[0].departmentId)}
                 className="group flex flex-col rounded-xl border border-slate-200 p-3 text-start transition-shadow hover:border-blue-300 hover:shadow-md sm:p-4 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-500">
-                <div className="mb-4 flex w-full items-start justify-between">
+                <div className="mb-2 flex w-full items-start justify-between">
                   <FolderArt tone={tones[i % tones.length]} />
                   <ChevronRight size={16} className="text-slate-400 group-hover:text-blue-500 rtl:rotate-180" />
                 </div>
@@ -217,17 +219,19 @@ function Dashboard() {
             })}
           </div>
         </>}
-        <div className="mb-4 flex flex-wrap items-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-xs empty:hidden not-empty:mb-4">
+        {dates&&<>
         <label>{t('من','From')} <input className={control} type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
         <label>{t('إلى','To')} <input className={control} type="date" value={until} onChange={e=>setUntil(e.target.value)}/></label>
         {(from||until)&&<button onClick={()=>{setFrom('');setUntil('')}}>{t('مسح التاريخ','Clear dates')}</button>}
+        </>}
         {keyword.length>=2&&keyword.length<=180&&<span role="status">{matches?.q!==keyword?t('بحث داخل الملفات…','Searching contents…'):matches.failed?t('تعذر البحث داخل النص','Content search failed'):t('يشمل النص المفهرس','Includes indexed text')}</span>}</div>
         <h2 className="mb-3 text-sm font-bold" aria-live="polite">{keyword ? t('نتائج البحث', 'Search results') : t('الملفات', 'Files')} <span className={muted}>({visible.length})</span></h2>
         {!documents && !error ? <div className="h-44 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" /> :
           visible.length ? <ArchiveFiles files={visible} grid={grid} stars={stars} toggle={toggle} /> :
           !error && <div className="flex flex-col items-center gap-3 py-12 text-center text-sm text-slate-500 dark:text-slate-400">
             <FolderOpen size={36} />
-            {keyword || filter !== 'all' ? <><p>{t('لا توجد ملفات مطابقة', 'No matching files')}</p>
+            {keyword || from || until || filter !== 'all' ? <><p>{t('لا توجد ملفات مطابقة', 'No matching files')}</p>
               <button className={control} onClick={() => open(folder)}>{t('مسح الفلاتر', 'Clear filters')}</button></> :
               starred ? t('اضغط على النجمة بجانب أي ملف لإضافته هنا.', 'Star a file to save it here on this device.') :
               !programs.length ? t('تواصل مع المدير لإسنادك إلى برنامج.', 'Contact your administrator for program access.') : t('هذا المجلد فارغ', 'This folder is empty')}

@@ -45,12 +45,12 @@ function groupSources(sources: Source[]) {
 // A rosette of interlocking pages, shared by the welcome and reply views.
 function Mark({ small = false }: { small?: boolean }) {
   return (
-    <svg aria-hidden viewBox="-50 -50 100 100" className={small ? 'size-8 shrink-0' : 'mx-auto size-24 drop-shadow-[0_8px_16px_#2563eb33]'}>
+    <svg aria-hidden viewBox="-50 -50 100 100" className={small ? 'size-8 shrink-0' : 'mx-auto size-20 drop-shadow-[0_8px_16px_#2563eb33]'}>
       {Array.from({ length: 12 }, (_, i) => (
         <path key={i} transform={`rotate(${i * 30})`} d="M0 -10 Q-29 -24 -9 -44 Q18 -35 0 -10Z"
-          fill={`hsl(${182 + i * 6} 90% 55% / .16)`} stroke={`hsl(${182 + i * 6} 90% 52%)`} strokeWidth="2.6" />
+          fill={`hsl(${188 + i * 2} 90% 55% / .16)`} stroke={`hsl(${188 + i * 2} 90% 52%)`} strokeWidth="2.6" />
       ))}
-      <path fill="#2563eb" d="M0 -10Q1 -1 10 0Q1 1 0 10Q-1 1 -10 0Q-1 -1 0 -10"/>
+      <path fill="#bc9148" d="M0 -10Q1 -1 10 0Q1 1 0 10Q-1 1 -10 0Q-1 -1 0 -10"/>
     </svg>
   );
 }
@@ -161,7 +161,7 @@ export default function KasitArchiveAssistant() {
 
   const action = 'flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold shadow-sm transition hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:hover:text-blue-300';
   return (
-    <section className="relative flex h-full flex-col bg-[radial-gradient(ellipse_at_50%_36%,#dbeafe88,transparent_60%)] dark:bg-[radial-gradient(ellipse_at_50%_36%,#17255499,transparent_60%)]"
+    <section className="relative flex h-full flex-col bg-[radial-gradient(ellipse_at_50%_38%,#e1ebef,transparent_68%)] dark:bg-[radial-gradient(ellipse_at_50%_38%,#112e47,transparent_68%)]"
       onDragOver={e => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -174,8 +174,8 @@ export default function KasitArchiveAssistant() {
         setDragging(false);
         if (!attachment && !loading) attach(e.dataTransfer.files);
       }}>
-      <div className="mx-auto flex w-full max-w-5xl flex-wrap justify-between gap-2 px-4 pt-2 text-xs">
-      <label><input type="checkbox" checked={save} onChange={e=>setSave(e.target.checked)}/> {t('حفظ الأسئلة والإجابات الموثقة الجديدة في حسابي','Save new questions and cited answers to my account')}</label>
+      <div className="mx-auto flex w-full max-w-5xl flex-wrap justify-between gap-2 px-4 pt-4 text-xs text-slate-600 dark:text-slate-300">
+      <label><input type="checkbox" checked={save} onChange={e=>setSave(e.target.checked)}/> {t('حفظ الإجابات الموثّقة في حسابي','Save cited answers to my account')}</label>
       <button className="font-bold text-blue-600" onClick={()=>showSaved()}>{t('المحفوظات','Saved answers')}</button></div>
       {saved&&<section className="absolute inset-0 z-20 overflow-auto bg-white p-6 dark:bg-slate-950">
       <button className={action} onClick={()=>setSaved(undefined)}>{t('العودة للمحادثة','Back to chat')}</button>
@@ -188,8 +188,8 @@ export default function KasitArchiveAssistant() {
        {row.answer&&<><button aria-pressed={row.feedback===1} className="aria-pressed:font-black" onClick={()=>showSaved(row.id,'up')}>{t('مفيد','Helpful')}</button><button aria-pressed={row.feedback===-1} className="aria-pressed:font-black" onClick={()=>showSaved(row.id,'down')}>{t('غير مفيد','Unhelpful')}</button></>}
        <button className="text-red-500" onClick={()=>showSaved(row.id,'delete')}>{t('حذف','Delete')}</button>
        </div></article>)}</section>}
-      {dragging && <div className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-3xl border-2 border-dashed border-blue-500 bg-blue-50/95 text-xl font-black text-blue-800">{t('أفلت الملف لاختيار وجهة الأرشفة', 'Drop a file to choose its destination')}</div>}
-      <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-4 py-3 text-sm">
+      {dragging && <div className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-2xl border-2 border-dashed border-blue-500 bg-blue-50/95 text-xl font-black text-blue-800">{t('أفلت الملف لاختيار وجهة الأرشفة', 'Drop a file to choose its destination')}</div>}
+      <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 text-sm dark:border-slate-700">
         <div className="flex min-w-0 items-center gap-2 font-bold">
           <Mark small />
           <span className="shrink-0">{t('فِكر', 'Fikr')}</span>
@@ -216,13 +216,12 @@ export default function KasitArchiveAssistant() {
             <div className="my-auto text-center">
               <Mark />
               <h1 className="mt-4 text-3xl font-black leading-relaxed sm:text-4xl">
-                {t('أهلًا، أنا ', 'Hello, I’m ')}<span className="bg-linear-to-l from-cyan-500 via-blue-600 to-indigo-500 bg-clip-text text-transparent">{t('فِكر', 'Fikr')}</span>
+                {t('أهلًا، أنا ', 'Hello, I’m ')}<span className="text-blue-600 dark:text-blue-300">{t('فِكر', 'Fikr')}</span>
               </h1>
               <p className="mx-auto mt-2 max-w-lg text-sm leading-7 text-slate-600 dark:text-slate-300">
                 {t('اسألني عن مستنداتك وسأجيبك مع المصادر، أو اسحب ملفًا هنا لأرشفته.', 'Ask a question for answers with sources, or drop a file here to archive it.')}
               </p>
               <div className="mt-7 flex flex-wrap justify-center gap-2">
-                {!scope&&<button className={action} onClick={()=>prompt(t('ما هي نواقص الجودة؟','Missing evidence?'))}>{t('نواقص الجودة','Missing evidence')}</button>}
                 <button className={action} onClick={() => attach()}><span className="text-blue-600">↥</span>{t('أرشفة ملف', 'Archive a file')}</button>
                 <button className={action} onClick={() => prompt(selected ? t('لخّص أهم النقاط في هذا المستند مع المصادر.', 'Summarize this document with sources.') : t('لخّص ما ورد في الأرشيف عن ', 'Summarize the archive findings on '))}><span className="text-violet-500">✦</span>{t('تلخيص', 'Summarize')}</button>
                 <button className={action} onClick={() => prompt(t('ما الذي ورد في المستندات عن ', 'What do the documents say about '))}><span className="text-teal-600">⌕</span>{t('بحث بالمصادر', 'Find sources')}</button>
@@ -243,7 +242,7 @@ export default function KasitArchiveAssistant() {
                 {m.role === 'assistant' && !m.error ? <RichContent content={m.content} format="markdown" /> : <bdi>{m.content}</bdi>}
                 {!!m.sources?.length && (
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button className="text-xs font-bold text-blue-600" onClick={()=>import('@/lib/reports').then(r=>r.exportRows('word','Fikr',[[messages[i-1]?.content??''],[m.content],...groupSources(m.sources!).map(s=>[s.fileName,'v'+s.revision,s.location,location.origin+'/document?docId='+s.documentId])],lang==='ar')).catch(e=>setWarning(String(e)))}>Word ↓</button>
+                    <button className="text-xs font-bold text-blue-600" onClick={()=>import('@/lib/export-answer').then(r=>r.exportAnswer('Fikr',[[messages[i-1]?.content??''],[m.content],...groupSources(m.sources!).map(s=>[s.fileName,'v'+s.revision,s.location,location.origin+'/document?docId='+s.documentId])],lang==='ar')).catch(e=>setWarning(String(e)))}>Word ↓</button>
                     {groupSources(m.sources).map(s => (
                       <a key={s.key} href={`/document?docId=${s.documentId}`} target="_blank" rel="noopener" className="max-w-full truncate rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:underline dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200">
                         [{s.references.join(', ')}] <bdi>{s.fileName}</bdi> · v{s.revision} · {s.location} ↗
@@ -261,7 +260,7 @@ export default function KasitArchiveAssistant() {
       <div className="mx-auto w-full max-w-3xl px-4 pb-3 pt-2">
         {(warning || scopeError) && <p role="alert" className="mb-2 text-sm text-amber-700 dark:text-amber-400">{warning || t('تعذّر تحميل قائمة المستندات. حدّث الصفحة للمحاولة مجددًا.', 'Could not load document list. Refresh to retry.')}</p>}
         <form onSubmit={e => { e.preventDefault(); send(); }}
-          className="rounded-3xl border border-slate-200 bg-white p-3 shadow-[0_8px_36px_#1e40af12] focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-900">
+          className="rounded-3xl border border-slate-200 bg-white p-3 shadow-[0_8px_36px_#102f4b12] focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-900">
           <textarea ref={field} value={input} rows={2} maxLength={3000} dir="auto"
             className="block max-h-40 w-full resize-none bg-transparent px-2 pt-1 text-start leading-7 outline-none"
             onChange={e => setInput(e.target.value)}

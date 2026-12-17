@@ -1,7 +1,5 @@
 import {sql} from 'drizzle-orm';
 import {db} from '@/lib/db';
-import {workspace} from '@/lib/workspace-db';
-import {readiness} from '@/lib/workspace';
 import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth";
@@ -31,15 +29,6 @@ export async function POST(request: Request) {
    requests=case when a.window_start=excluded.window_start then a.requests+1 else 1 end
    where a.window_start<>excluded.window_start or a.requests<15 returning requests`);
   if(!usage.rows.length)return NextResponse.json({error:'تجاوزت حد الأسئلة. حاول في الدقيقة التالية. Try next minute.'},{status:429});
-  if(!documentId&&/^(ما (هي )?نواقص الجودة|نسبة جاهزية الأدلة|missing evidence|evidence readiness)[؟?]?$/i.test(message)){
-   const {items,programs}=await workspace(user);
-   const ar=/[ء-ي]/.test(message);
-   const rows=programs.flatMap(p=>{
-    const r=readiness(items.filter(i=>i.program===p.id));if(!r.total)return [];
-    return [p.name+' · '+r.done+'/'+r.total+' ('+r.percent+'%)',...r.missing.slice(0,10).map(x=>'• '+x.title+' · '+x.year+' · '+x.term)];
-   });
-   return NextResponse.json({status:'answered',sources:[],reply:[ar?'تغطية الأدلة لكل الفصول المتاحة، وأول ١٠ نواقص لكل برنامج':'Coverage across accessible terms and first 10 gaps per program',...rows,ar?'[فتح لوحة الجودة](/quality)':'[Quality dashboard](/quality)'].join('\n\n')});
-  }
   const documentIds = await publishedIds(user, documentId);
   if (!documentIds.length) return NextResponse.json({
     reply: "لا توجد نسخة معتمدة متاحة للبحث. No approved version is available.",

@@ -1,7 +1,7 @@
 "use client";
 
 import {PdfOptions,isPdf,type PdfMode} from "./PdfMode";
-import { suggestions } from "@/lib/workspace";
+import { suggestions } from "@/lib/upload-suggestions";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
