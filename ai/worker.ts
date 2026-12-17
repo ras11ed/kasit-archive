@@ -25,7 +25,7 @@ import type { IndexDocumentInput } from "./rag/types.ts";
 import { answerFromStatistics } from "./analytics/agent.ts";
 import { loadRecords, readMetricRecords, saveRecords } from "./analytics/records-store.ts";
 import { env } from "./env.ts";
-import { persist, restore } from "./results-store.ts";
+import { persist, restore, removeStoredResults } from "./results-store.ts";
 
 // Local scripts read the root .env. Containers receive only worker settings.
 const TOKEN = env.AI_SERVICE_TOKEN;
@@ -344,12 +344,47 @@ function send(response: ServerResponse, status: number, body: unknown) {
   response.end(JSON.stringify(body));
 }
 
+// Only process committed database jobs. The HTTP caller cannot supply paths or IDs.
+let cleaning = false;
+async function drainArchiveCleanup() {
+  if (cleaning) return true;
+  cleaning = true;
+  try {
+    const jobs = await sql`select document_id,storage_key from archive_cleanup order by queued_at limit 50`;
+    let pending = jobs.length === 50;
+    for (const job of jobs) {
+      const id = String(job.document_id);
+      if (!UUID.test(id) || active.has(id)) { pending = true; continue; }
+      try {
+        await removeStoredResults(id, job.storage_key as string | null);
+        await rm(resolve(RESULTS_DIR,id), {recursive:true,force:true});
+        await sql`delete from archive_cleanup where document_id=${id}::uuid`;
+      } catch {
+        pending = true;
+        console.error("Archive cleanup deferred", id);
+      }
+    }
+    return pending;
+  } finally {
+    cleaning = false;
+  }
+}
+if (standalone && process.env.RAILWAY_SERVICE_ID) {
+  const retryCleanup = () => drainArchiveCleanup().catch(() => console.error("Archive cleanup unavailable"));
+  setInterval(retryCleanup, 15 * 60_000).unref();
+  void retryCleanup();
+}
+
 async function route(request: IncomingMessage, response: ServerResponse) {
   const { pathname } = new URL(request.url ?? "/", "http://localhost");
   const method = request.method ?? "GET";
 
   if (pathname === "/health") return send(response, 200, { ok: true, queue: active.size });
   if (!authorized(request)) throw new HttpError(401, "Invalid service token.");
+
+  if (pathname === "/archive/cleanup" && method === "POST") {
+    return send(response, 200, {pending:await drainArchiveCleanup()});
+  }
 
   if (pathname === "/ask" && method === "POST") {
     return send(response, 200, await ask(JSON.parse((await readBody(request, 1 << 20)).toString())));

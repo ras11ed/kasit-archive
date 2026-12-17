@@ -1,3 +1,4 @@
+import { aiService } from '@/lib/ai-service';
 import { NextResponse, connection } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -12,6 +13,7 @@ export async function GET() {
   const {rows} = await db.execute(sql`
     select e.id,e.document_id as "documentId",p.id as "programId",p.name as program,
       d.file_name as "fileName",e.reason,e.step,e.occurred_at as "withdrawnAt",u.name as actor,
+      d.archive_id as "archiveId",
       e.withdrawn, (a.withdrawn and a.event_id=e.id) as active
     from ${scope(user)} a join archive_events e on e.document_id=a.document_id and e.program_id=a.program_id
     join documents d on d.id=e.document_id join academic_programs p on p.id=e.program_id
@@ -59,4 +61,18 @@ export async function POST(request: Request) {
     if ((err.cause?.code ?? err.code) !== '23505') throw e;
   }
   return NextResponse.json({error:'الصلاحية غير متاحة أو تغيّرت حالة المستند. حدّث الصفحة.'},{status:409});
+}
+
+export async function DELETE(request: Request) {
+  const {user,error} = await requireUser({admin:true});
+  if (error) return error;
+  const input = z.object({documentId:z.uuid(),eventId:z.uuid(),confirmation:z.string().min(1)})
+    .strict().safeParse(await request.json().catch(()=>null));
+  if (!input.success) return NextResponse.json({error:'Invalid confirmation'},{status:400});
+  const {documentId,eventId,confirmation} = input.data;
+  const {rows} = await db.execute(sql`select purge_archive(${user.id}::uuid,${documentId}::uuid,${eventId}::uuid,${confirmation}) as count`);
+  if (!rows[0]?.count) return NextResponse.json({error:'تحقق من الاسم، واسحب الملف من كل البرامج وانتظر انتهاء المعالجة. Check the name, withdraw from every program and wait for processing to finish.'},{status:409});
+  // A committed cleanup job survives timeouts and worker restarts.
+  const cleanup = await aiService<{pending:boolean}>('/archive/cleanup',{method:'POST'}).catch(()=>null);
+  return NextResponse.json({pending:cleanup?.pending ?? true});
 }

@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { requireUser } from "@/lib/auth";
 import { UUID } from "@/lib/access";
 import { db } from "@/lib/db";
-import { userPrograms } from "@/lib/db/schema";
+import { academicPrograms, departments, userPrograms } from "@/lib/db/schema";
 
 const ROLES = ["department_head", "authorized_doctor"] as const;
 
@@ -16,6 +16,16 @@ export async function PUT(request: Request, ctx: RouteContext<"/api/admin/users/
   const { id } = await ctx.params;
   const body = await request.json().catch(() => ({}));
 
+  if (UUID.test(id) && body?.programId === "all" && ROLES.includes(body.role)) {
+    const programs = await db.select({id:academicPrograms.id}).from(academicPrograms)
+      .innerJoin(departments, eq(academicPrograms.departmentId, departments.id))
+      .where(and(eq(departments.isActive,true), eq(academicPrograms.isActive,true)));
+    if (!programs.length) return NextResponse.json({error:"No active programs"},{status:409});
+    // Fill gaps without overwriting existing department head or doctor assignments.
+    const added = await db.insert(userPrograms).values(programs.map(p =>
+      ({userId:id,programId:p.id,role:body.role}))).onConflictDoNothing().returning({id:userPrograms.id});
+    return NextResponse.json({ok:true,count:added.length});
+  }
   if (!UUID.test(id) || !UUID.test(String(body.programId)) || !ROLES.includes(body.role)) {
     return NextResponse.json({ error: "Valid programId and role are required." }, { status: 400 });
   }

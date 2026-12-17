@@ -6,30 +6,18 @@
   --font-sans: var(--font-cairo), ui-sans-serif, system-ui, sans-serif;
 }
 
-@theme {
- --color-blue-50:#edf5f8;
- --color-blue-100:#dcecf2;
- --color-blue-200:#b7d8e5;
- --color-blue-300:#8ac4d7;
- --color-blue-400:#58a6c3;
- --color-blue-500:#297fa0;
- --color-blue-600:#135b7c;
- --color-blue-700:#104361;
- --color-blue-800:#102f4b;
- --color-blue-900:#0d2942;
- --color-blue-950:#0a2035;
-}
-.campus { background-color:#f3f6f8; }
-.dark .campus {background-color:#081726;}
-.campus > header, .university-line {border-top:3px solid #be9959;}
+.campus { background:linear-gradient(180deg,#edf4ff 0, #f8fafc 18rem); }
+.dark .campus {background:linear-gradient(180deg,#101f3c,#020617 22rem);}
+.campus > header {box-shadow:0 3px 18px #17367408;}
+.university-line {border-top:3px solid #155dfc;}
 .campus-tool {display:inline-flex;align-items:center;justify-content:center;min-width:2rem;height:2.25rem;border-radius:.6rem;}
-.campus-tool:hover{background:color-mix(in srgb,#5286ab 12%,transparent)}
+.campus-tool:hover{background:color-mix(in srgb,#155dfc 12%,transparent)}
 button:enabled,summary{cursor:pointer}
-button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #b88c43;outline-offset:3px}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #155dfc;outline-offset:3px}
 .campus main h1 {letter-spacing:0;line-height:1.55}
-.campus main h1:not(.text-red-600){color:#102f4b}
+.campus main h1:not(.text-red-600){color:#0f172a}
 .dark .campus main h1:not(.text-red-600){color:#f1f5f9}
-.campus main section.shadow-sm, .campus main section.shadow-xs{box-shadow:0 4px 16px #122d4606;}
+.campus main section.shadow-sm, .campus main section.shadow-xs{box-shadow:0 2px 4px #16336908,0 10px 30px #16336905;}
 .campus main .rich table{font-variant-numeric:tabular-nums;}
 @media (max-width:380px){.campus-tool{min-width:1.55rem}.campus header>div{column-gap:.25rem}}
 body {

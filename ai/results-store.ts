@@ -1,4 +1,4 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzip, gunzip } from "node:zlib";
@@ -64,5 +64,14 @@ export async function restore(id: string, root: string) {
     return folder;
   } finally {
     await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+export async function removeStoredResults(id: string, original: string | null) {
+  if (!/^[a-f0-9-]{36}$/i.test(id) || (original !== null && !original.startsWith("documents/"))) {
+    throw new Error("Unexpected archive key");
+  }
+  for (const Key of new Set([`fikr-results/v1/${id}.json.gz`, original])) {
+    if (Key) await storage().send(new DeleteObjectCommand({Bucket:bucket, Key}));
   }
 }

@@ -154,6 +154,7 @@ const frontendRequire = require("node:module").createRequire(
       .sort())
       await pg.exec(fs.readFileSync("drizzle/" + f, "utf8"));
     await pg.exec(fs.readFileSync("../tests/archive.sql", "utf8"));
+    await pg.exec(fs.readFileSync("../tests/purge.sql", "utf8"));
     for (const id of [head, doctor, peer])
       await pg.query(
         "insert into users(id,auth0_id,email,name) values($1,$2,$3,'User')",
@@ -336,6 +337,18 @@ const frontendRequire = require("node:module").createRequire(
       [doctor],
     );
     await call(chat, { message: "test" }, 429);
+    // PGlite lacks Neon's batch helper. Exercise both insert statements in order.
+    db.batch=async queries=>{for(const query of queries) await query};
+    const second=randomUUID(), inactive=randomUUID();
+    await pg.query("insert into departments(id,name,code)values($1,'Dept2','IT2')",[second]);
+    await pg.query("insert into academic_programs(id,department_id,name,degree_level,is_active)values($1,$1,'CS','bachelor',true),($2,$1,'Old','bachelor',false)",[second,inactive]);
+    const invite={email:"all@example.org",role:"authorized_doctor",departmentId:"all",programId:null};
+    await call("admin/users",{...invite,programId:p},400);
+    assert.equal((await call("admin/users",invite,201)).count,2);
+    const addAll=()=>call("admin/users/[id]/programs",{programId:"all",role:invite.role},200,head,"","PUT");
+    assert.equal((await addAll()).count,1);
+    assert.equal((await addAll()).count,0);
+    assert.equal((await pg.query("select role from user_programs where user_id=$1 and program_id=$2",[head,p])).rows[0].role,"department_head");
     console.log("Archive API tests passed");
     await pg.close();
   })().catch((e) => {

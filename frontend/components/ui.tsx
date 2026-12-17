@@ -97,7 +97,7 @@ export function Notice({ tone = 'error', children }: { tone?: 'error' | 'info'; 
 }
 
 export const buttonClass =
-  'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-800 px-4 py-2.5 dark:bg-blue-600 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 shadow-sm shadow-blue-600/15 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50';
 export const secondaryButtonClass =
   'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800';
 export const inputClass =

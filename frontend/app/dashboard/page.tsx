@@ -164,7 +164,7 @@ function Dashboard() {
             <Search size={18} />
             <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder={t('الاسم أو المحتوى أو التصنيف…', 'Name, contents or metadata…')} aria-label={t('بحث', 'Search')} className="min-w-0 flex-1 bg-transparent text-slate-900 outline-none dark:text-white" />
           </label>
-          <Link href={department ? '/upload?folder=' + folder : '/upload'} className="ms-auto inline-flex items-center gap-2 rounded-xl bg-blue-800 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
+          <Link href={department ? '/upload?folder=' + folder : '/upload'} className="ms-auto inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
             <UploadCloud size={18} />{t('رفع مستند', 'Upload')}
           </Link>
         </div>

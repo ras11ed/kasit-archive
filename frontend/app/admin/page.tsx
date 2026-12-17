@@ -103,15 +103,16 @@ function PrepareAccount({ programs, reload }: { programs: Program[]; reload: () 
             </select>
           </label>
           <label>{t('القسم', 'Department')}
-            <select required className={inputClass} value={departmentId} onChange={e => { setDepartment(e.target.value); setProgram(''); }}>
+            <select required className={inputClass} value={departmentId} onChange={e => { setDepartment(e.target.value); setProgram(e.target.value === 'all' ? 'all' : ''); }}>
               <option value="">{t('اختر القسم', 'Select a department')}</option>
+              <option value="all">{t('كل الأقسام والتخصصات','All departments and programs')}</option>
               {departments.map(p => <option key={p.departmentId} value={p.departmentId}>{p.department} — {p.departmentName}</option>)}
             </select>
           </label>
           <label>{t('نطاق الصلاحية', 'Access scope')}
-            <select required disabled={!departmentId} className={inputClass} value={programId} onChange={e => setProgram(e.target.value)}>
+            <select required disabled={!departmentId || departmentId === 'all'} className={inputClass} value={programId} onChange={e => setProgram(e.target.value)}>
               <option value="">{t('اختر نطاقًا', 'Select scope')}</option>
-              <option value="all">{t('جميع برامج القسم الحالية', 'All current department programs')} ({choices.length})</option>
+              <option value="all">{departmentId === 'all' ? t('كل التخصصات النشطة','All active programs') : t('جميع برامج القسم الحالية', 'All current department programs')} ({departmentId === 'all' ? programs.length : choices.length})</option>
               {choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
@@ -188,6 +189,7 @@ function UserRow({ user, programs, me, onChange }: { user: AdminUser; programs: 
             <div className="flex flex-wrap items-center gap-1 pt-1">
               <select value={programId} onChange={(e) => setProgramId(e.target.value)} className={selectClass}>
                 <option value="">{t('إضافة برنامج…', 'Add program…')}</option>
+                <option value="all">{t('كل التخصصات المتبقية','All remaining programs')} ({available.length})</option>
                 {available.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.department} — {p.name}
@@ -200,7 +202,7 @@ function UserRow({ user, programs, me, onChange }: { user: AdminUser; programs: 
                     <option value="authorized_doctor">{roleLabel('authorized_doctor')}</option>
                     <option value="department_head">{roleLabel('department_head')}</option>
                   </select>
-                  <button onClick={assign} className="rounded-lg bg-blue-600 px-2 py-1 text-xs font-bold text-white">
+                  <button onClick={()=>{if(programId!=='all'||window.confirm(t('إضافة الدور المحدد لكل التخصصات المتبقية دون تغيير الأدوار الحالية؟','Apply the selected role to all remaining programs and keep existing roles?'))) assign()}} className="rounded-lg bg-blue-600 px-2 py-1 text-xs font-bold text-white">
                     {t('إضافة', 'Add')}
                   </button>
                 </>

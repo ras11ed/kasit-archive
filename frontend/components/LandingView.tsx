@@ -50,7 +50,7 @@ export default function LandingView() {
             </button>
           </header>
           <div className="mx-auto my-auto w-full max-w-md py-14">
-            <div className="mb-6 h-1 w-12 rounded bg-[#be9959]" />
+            <div className="mb-6 h-1 w-12 rounded bg-blue-600" />
             <h1 className="text-3xl leading-snug font-black sm:text-4xl">
               {t("الأرشيف الأكاديمي", "Academic archive")}
             </h1>
@@ -65,7 +65,7 @@ export default function LandingView() {
             </p>
             <a
               href="/auth/login"
-              className="mt-8 flex w-full items-center justify-between rounded-xl bg-[#102f4b] px-5 py-4 text-base font-extrabold text-white shadow-sm transition hover:bg-blue-700 dark:bg-blue-600"
+              className="mt-8 flex w-full items-center justify-between rounded-xl bg-blue-600 px-5 py-4 text-base font-extrabold text-white shadow-sm transition hover:bg-blue-700 dark:bg-blue-600"
             >
               {t("تسجيل الدخول", "Sign in")}
               <ArrowLeft size={20} className="ltr:rotate-180" />

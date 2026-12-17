@@ -42,7 +42,7 @@ export async function GET() {
 
 const invitation = z.object({
   email: z.string().trim().toLowerCase().max(255).email(),
-  departmentId: z.uuid(),
+  departmentId: z.union([z.uuid(), z.literal("all")]),
   programId: z.uuid().nullable(),
   role: z.enum(["department_head", "authorized_doctor"]),
 }).strict();
@@ -53,9 +53,10 @@ export async function POST(request: Request) {
   const parsed = invitation.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "تحقق من البريد والقسم والدور." }, { status: 400 });
   const { email, departmentId, programId, role } = parsed.data;
+  if (departmentId === "all" && programId !== null) return NextResponse.json({error:"Invalid scope"},{status:400});
   const programs = await db.select({ id: academicPrograms.id }).from(academicPrograms)
     .innerJoin(departments, eq(academicPrograms.departmentId, departments.id))
-    .where(and(eq(departments.id, departmentId), eq(departments.isActive, true),
+    .where(and(departmentId === "all" ? undefined : eq(departments.id, departmentId), eq(departments.isActive, true),
       eq(academicPrograms.isActive, true), programId ? eq(academicPrograms.id, programId) : undefined));
   if (!programs.length) return NextResponse.json({ error: "لا يوجد برنامج فعّال مطابق." }, { status: 400 });
 

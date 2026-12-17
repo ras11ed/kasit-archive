@@ -143,7 +143,7 @@ export default function AppShell({
                 className="size-9 rounded-lg bg-white object-contain sm:size-11"
               />
               <span className="leading-tight">
-                <strong className="block text-[13px] font-black tracking-tight text-[#102f4b] sm:text-base dark:text-white">
+                <strong className="block text-[13px] font-black tracking-tight text-slate-950 sm:text-base dark:text-white">
                   KASIT ARCHIVE
                 </strong>
                 <span className="mt-1 block text-[11px] font-bold text-slate-500 dark:text-slate-300">
@@ -153,7 +153,7 @@ export default function AppShell({
             </Link>
             <nav
               aria-label={t("التنقل الرئيسي", "Main navigation")}
-              className="order-last flex w-full items-stretch justify-between gap-1 border-t border-slate-100 lg:order-none lg:w-auto lg:gap-3 lg:self-stretch lg:border-0 dark:border-slate-800"
+              className="order-last flex w-full items-center justify-between py-1 gap-1 border-t border-slate-100 lg:order-none lg:w-auto lg:gap-3 lg:self-center lg:border-0 dark:border-slate-800"
             >
               {nav.map(([href, label, Icon]) => {
                 const current =
@@ -166,10 +166,10 @@ export default function AppShell({
                     href={href}
                     aria-current={current ? "page" : undefined}
                     className={
-                      "flex items-center justify-center gap-1.5 border-b-[3px] px-1 py-3 text-[12px] font-bold transition-colors sm:px-3 sm:text-sm " +
+                      "flex items-center justify-center gap-1.5 rounded-xl px-1 py-2.5 text-[12px] font-bold transition-colors sm:px-3 sm:text-sm " +
                       (current
-                        ? "border-[#bf9653] text-blue-800 dark:text-blue-200"
-                        : "border-transparent text-slate-500 hover:text-blue-700 dark:text-slate-300")
+                        ? "bg-blue-600 text-white shadow-sm"
+                        : "text-slate-600 hover:bg-blue-50 hover:text-blue-700 dark:text-slate-300 dark:hover:bg-slate-800")
                     }
                   >
                     <Icon size={17} className="hidden sm:block" />
@@ -186,9 +186,9 @@ export default function AppShell({
                   assistantDocument?.name ??
                   t("مساعد الأرشيف", "Archive assistant")
                 }
-                className="me-1 inline-flex items-center gap-2 rounded-full bg-[#102f4b] px-3 py-2 text-sm font-extrabold text-white transition hover:bg-[#19516c] sm:px-5 sm:py-2.5 dark:ring-1 dark:ring-[#d0af76]"
+                className="me-1 inline-flex items-center gap-2 rounded-full bg-linear-to-r from-blue-700 to-indigo-600 shadow-md shadow-blue-500/15 px-3 py-2 text-sm font-extrabold text-white transition hover:brightness-110 sm:px-5 sm:py-2.5 dark:ring-1 dark:ring-blue-400"
               >
-                <Sparkles size={17} className="text-[#f5cf88]" />
+                <Sparkles size={17} className="text-blue-100" />
                 {t("فِكر", "Fikr")}
               </Link>
               <button
