@@ -1,6 +1,7 @@
 "use client";
 
-import {PdfOptions,isPdf,type PdfMode} from "./PdfMode";
+import { CloudUpload, FileCheck2 } from "lucide-react";
+import { PdfOptions, isPdf, type PdfMode } from "./PdfMode";
 import { suggestions } from "@/lib/upload-suggestions";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -49,7 +50,7 @@ export default function UploadForm({
   const [programs, setPrograms] = useState<Program[] | null>(null);
   const [departmentId, setDepartmentId] = useState("");
   const [programId, setProgramId] = useState("");
-  const [pdfMode,setPdfMode]=useState<PdfMode>("missing_text");
+  const [pdfMode, setPdfMode] = useState<PdfMode>("missing_text");
   const [files, setFiles] = useState<File[]>(initialFile ? [initialFile] : []);
   const file = files[0];
   const [results, setResults] = useState<
@@ -61,13 +62,15 @@ export default function UploadForm({
   );
   const [duplicate, setDuplicate] = useState(false);
   function choose(list: FileList | null) {
-    if (uploading) return;
+    if (uploading || !list?.length) return;
     const selected = Array.from(list ?? []);
     if (selected.length > 20 || (initialFile && selected.length > 1)) {
       setError(t("تجاوزت عدد الملفات المسموح.", "Too many files."));
       return;
     }
-    setFiles(selected);setPdfMode("missing_text");
+    setCurrent(0);
+    setFiles(selected);
+    setPdfMode("missing_text");
     setError("");
     setDuplicate(false);
     setResults({});
@@ -80,6 +83,12 @@ export default function UploadForm({
     api<{ programs: Program[] }>("/api/programs")
       .then(({ programs }) => {
         setPrograms(programs);
+        const available=programs.filter(p=>p.canUpload);
+        if(!initialFolder&&available.length){
+          if(available.every(p=>p.departmentId===available[0].departmentId))setDepartmentId(available[0].departmentId);
+          if(available.length===1)setProgramId(available[0].id);
+          return;
+        }
         const target = programs.find(
           (p) =>
             p.canUpload &&
@@ -88,6 +97,7 @@ export default function UploadForm({
         if (!target) return;
         setDepartmentId(target.departmentId);
         if (target.id === initialFolder) setProgramId(target.id);
+        else if (available.filter(p=>p.departmentId===target.departmentId).length===1) setProgramId(target.id);
         else if (
           programs.every((p) => p.departmentId !== initialFolder || p.canUpload)
         )
@@ -96,16 +106,18 @@ export default function UploadForm({
       .catch((e) => setError(e.message));
   }, [initialFolder]);
 
+  const available=programs?.filter(p=>p.canUpload)??[];
   const departments = [
-    ...new Map(programs?.map((p) => [p.departmentId, p])).values(),
+    ...new Map(available.map((p) => [p.departmentId, p])).values(),
   ];
-  const allDepartments = departmentId === "all";
-  const allLabel = t("جميع الأقسام", "All departments");
+  const mine=departmentId==="mine";
+  const allDepartments = departmentId === "all"||mine;
+  const allLabel = mine?t("كل تخصصاتي","All my programs"):t("جميع الأقسام", "All departments");
   const canUploadToAll =
     !!programs?.length && programs.every((p) => p.canUpload);
   const choices =
     programs?.filter(
-      (p) => allDepartments || p.departmentId === departmentId,
+      (p) => mine?p.canUpload:allDepartments || p.departmentId === departmentId,
     ) ?? [];
   const whole = allDepartments || programId === "all";
   const allowed = whole
@@ -136,10 +148,13 @@ export default function UploadForm({
         const form = new FormData();
         for (const [key, value] of Object.entries(fields))
           form.append(key, value);
-        if(isPdf(file))form.append("pdfMode",pdfMode);
+        if (isPdf(file)) form.append("pdfMode", pdfMode);
         if (duplicate) form.append("allowDuplicate", "yes");
         form.append("file", file);
-        if (whole) form.append("departmentId", departmentId);
+        if (whole) {
+          form.append("departmentId", departmentId);
+          for(const p of choices)form.append("expectedProgramId",p.id);
+        }
         else form.append("programId", programId);
 
         const { document } = await api<{ document: { id: string } }>(
@@ -189,7 +204,8 @@ export default function UploadForm({
           value={departmentId}
           onChange={(e) => {
             setDepartmentId(e.target.value);
-            setProgramId("");
+            const granted=available.filter(p=>p.departmentId===e.target.value);
+            setProgramId(granted.length===1?granted[0].id:"");
             setError("");
           }}
         >
@@ -198,9 +214,8 @@ export default function UploadForm({
               ? t("جاري التحميل…", "Loading…")
               : t("اختر القسم", "Select a department")}
           </option>
-          <option value="all" disabled={!canUploadToAll}>
-            {allLabel}
-          </option>
+          {canUploadToAll&&<option value="all">{t("جميع الأقسام","All departments")}</option>}
+          {!canUploadToAll&&available.length>1&&<option value="mine">{t("كل تخصصاتي","All my programs")} ({available.length})</option>}
           {departments.map((d) => (
             <option key={d.departmentId} value={d.departmentId}>
               {t(
@@ -215,10 +230,9 @@ export default function UploadForm({
 
       {allDepartments ? (
         <Notice tone="info">
-          {t(
-            `سيُحفظ الملف مرة واحدة ويُتاح لجميع البرامج النشطة وقت الرفع (عدد الأقسام ${departments.length}، عدد البرامج ${choices.length}).`,
-            `One shared file will be available to all ${choices.length} active programs across ${departments.length} departments at upload time.`,
-          )}
+          <strong>{allLabel} · {choices.length} {t("برامج","programs")}</strong>
+          <p>{t("بعد اعتمادك، تظهر نسخة واحدة في التخصصات التالية","After approval, one file is shared with these programs")}</p>
+          <ul className="mt-2 space-y-1 text-xs">{choices.map(p=><li key={p.id}><bdi>{p.department} · {p.name}</bdi></li>)}</ul>
         </Notice>
       ) : (
         <label className="block">
@@ -238,11 +252,11 @@ export default function UploadForm({
                 "Choose the whole department or a program",
               )}
             </option>
-            <option value="all" disabled={!choices.every((p) => p.canUpload)}>
+            {choices.length>1&&choices.every(p=>p.canUpload)&&<option value="all">
               {t("القسم كاملًا", "Entire department")} ({choices.length})
-            </option>
+            </option>}
             <optgroup label={t("تخصص محدد", "Specific program")}>
-              {choices.map((p) => (
+              {choices.filter(p=>p.canUpload).map((p) => (
                 <option key={p.id} value={p.id} disabled={!p.canUpload}>
                   {p.name}
                 </option>
@@ -259,16 +273,8 @@ export default function UploadForm({
           )}
         </Notice>
       )}
-      {programs &&
-        ((!departmentId && !canUploadToAll) ||
-          choices.some((p) => !p.canUpload)) && (
-          <Notice tone="info">
-            {t(
-              "لرفع الملفات إلى الخيارات المعطّلة، تواصل مع مدير النظام لتفعيل الصلاحيات.",
-              "Contact your administrator for access to disabled destinations.",
-            )}
-          </Notice>
-        )}
+      {programs&&!available.length&&<Notice>{t("لا توجد تخصصات نشطة مسندة لك. تواصل مع المدير لتفعيل الرفع.","No active program assignments. Contact an administrator to enable uploads.")}</Notice>}
+      {allowed&&<p className="text-xs font-bold leading-6 text-blue-700 dark:text-blue-300">{t("بعد الاستخراج يمكنك مراجعة ملفك واعتماده بنفسك، دون انتظار موافقة رئيس القسم.","After extraction, you can review and approve your own upload without waiting for the department head.")}</p>}
 
       <label className="block">
         <span className="mb-1 block text-xs font-bold text-slate-500">
@@ -285,19 +291,41 @@ export default function UploadForm({
           required={!file}
           onChange={(e) => {
             choose(e.target.files);
-            setError("");
+            e.target.value = "";
           }}
-          className={
-            file
-              ? "peer sr-only"
-              : `${inputClass} file:me-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-1 file:font-bold file:text-blue-700`
-          }
+          className="peer sr-only"
         />
-        {file && (
+        {!file ? (
+          <span className="mt-2 flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-blue-200 bg-linear-to-b from-blue-50/90 to-white px-4 py-6 text-center transition hover:border-blue-500 peer-focus-visible:ring-2 dark:border-blue-800 dark:from-blue-950/50 dark:to-slate-900">
+            <span className="rounded-2xl bg-white p-3 text-blue-600 shadow-sm dark:bg-blue-900 dark:text-blue-200">
+              <CloudUpload size={26} />
+            </span>
+            <strong className="text-sm text-blue-700 dark:text-blue-200">
+              {t(
+                "اختر الملفات أو اسحبها هنا",
+                "Choose files or drop them here",
+              )}
+            </strong>
+            <span className="text-xs text-slate-500 dark:text-slate-300">
+              {t(
+                "حتى ٢٠ ملفًا بنفس الوجهة والبيانات",
+                "Up to 20 files with the same destination and metadata",
+              )}
+            </span>
+          </span>
+        ) : (
           <span className="flex cursor-pointer items-center gap-3 rounded-xl border border-blue-200 p-3 text-sm peer-focus-visible:ring-2">
-            <bdi className="min-w-0 flex-1 truncate">{file.name}</bdi>
+            <FileCheck2
+              size={20}
+              className="shrink-0 text-blue-600 dark:text-blue-300"
+            />
+            <bdi className="min-w-0 flex-1 truncate">
+              {files.length === 1
+                ? file.name
+                : files.length + t(" ملفات محددة", " files selected")}
+            </bdi>
             <bdi className="text-xs text-slate-500">
-              {formatBytes(file.size)}
+              {formatBytes(files.reduce((size, f) => size + f.size, 0))}
             </bdi>
             <span className="font-bold text-blue-600">
               {t("تغيير", "Change")}
@@ -306,13 +334,22 @@ export default function UploadForm({
         )}
       </label>
 
-      {!initialFile && (
-        <p className="rounded-xl border border-dashed border-blue-300 p-3 text-sm">
-          {t(
-            "اسحب حتى ٢٠ ملفًا هنا. تنطبق البيانات والوجهة على المجموعة.",
-            "Drop up to 20 files here. Metadata and destination apply to the batch.",
-          )}
-        </p>
+      {files.length > 1 && (
+        <div role="status" className="space-y-2 text-xs font-bold">
+          {t("تم الرفع", "Uploaded")}{" "}
+          {Object.values(results).filter((r) => r.id).length} / {files.length}
+          <div className="h-1.5 overflow-hidden rounded-full bg-blue-100 dark:bg-blue-950">
+            <div
+              className="h-full bg-blue-600 transition-all"
+              style={{
+                width:
+                  (100 * Object.values(results).filter((r) => r.id).length) /
+                    files.length +
+                  "%",
+              }}
+            />
+          </div>
+        </div>
       )}
       {files.length > 1 &&
         files.map((f, i) => (
@@ -321,9 +358,9 @@ export default function UploadForm({
             {results[i]?.id ? (
               <Link
                 className="text-blue-600 underline"
-                href={"/document?docId=" + results[i].id}
+                href={"/document?docId=" + results[i].id+"&review=1"}
               >
-                {t("فتح", "Open")}
+                {t("متابعة ومراجعة","Track and review")}
               </Link>
             ) : (
               results[i]?.error || "…"
@@ -378,10 +415,21 @@ export default function UploadForm({
           )}
         </fieldset>
       )}
-      {uploading && (
-        <progress className="w-full" value={current} max={files.length} />
+      {uploading && files.length === 1 && (
+        <progress className="w-full" aria-label={t("جارٍ الرفع", "Uploading")} />
       )}
-      {files.some(isPdf)&&<PdfOptions value={pdfMode} onChange={setPdfMode} disabled={uploading}/>}
+      {uploading && files.length > 1 && (
+        <p className="text-sm" role="status">
+          {t("جارٍ رفع الملف", "Uploading file")} {current} / {files.length}
+        </p>
+      )}
+      {files.some(isPdf) && (
+        <PdfOptions
+          value={pdfMode}
+          onChange={setPdfMode}
+          disabled={uploading}
+        />
+      )}
       <button
         type="submit"
         disabled={

@@ -1,4 +1,5 @@
 "use client";
+import { ScanText, FileText, WandSparkles, Info } from "lucide-react";
 import { useId } from "react";
 import { useApp } from "./AppShell";
 export type PdfMode = "missing_text" | "native_only" | "all_pages";
@@ -41,36 +42,64 @@ export function PdfOptions({
     ],
   ] as const;
   return (
-    <fieldset disabled={disabled} className="space-y-2 text-sm">
+    <fieldset
+      disabled={disabled}
+      className="@container min-w-0 space-y-2 text-sm"
+    >
       <legend className="mb-2 font-bold">
         {t("طريقة استخراج PDF", "PDF extraction method")}
       </legend>
-      {modes.map(([id, title, description]) => (
-        <label
-          key={id}
-          className={
-            "flex cursor-pointer items-start gap-3 rounded-xl border p-3 " +
-            (value === id
-              ? "border-blue-500 bg-blue-500/5"
-              : "border-slate-200 dark:border-slate-700")
-          }
+      <div className="grid gap-2 @min-[31rem]:grid-cols-3">
+        {modes.map(([id, title, description]) => {
+          const Icon =
+            id === "missing_text"
+              ? WandSparkles
+              : id === "all_pages"
+                ? ScanText
+                : FileText;
+          return (
+            <label
+              key={id}
+              className={
+                "relative flex min-w-0 cursor-pointer items-start gap-2 rounded-xl border p-3 transition focus-within:ring-2 focus-within:ring-blue-400 @min-[31rem]:flex-col " +
+                (value === id
+                  ? "border-blue-500 bg-blue-50 text-blue-800 shadow-xs dark:bg-blue-950 dark:text-blue-200"
+                  : "border-slate-200 hover:border-blue-300 dark:border-slate-700")
+              }
+            >
+              <span className="flex w-full max-w-fit items-center justify-between gap-2 @min-[31rem]:max-w-none">
+                <Icon size={18} className="hidden @min-[31rem]:block" />
+                <input
+                  type="radio"
+                  name={name}
+                  value={id}
+                  checked={value === id}
+                  onChange={() => onChange(id)}
+                  className="mt-1 size-4 accent-blue-600 @min-[31rem]:mt-0"
+                />
+              </span>
+              <span>
+                <strong>{title}</strong>
+                <span className="mt-1 block text-xs leading-5 text-slate-600 dark:text-slate-400">
+                  {description}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {value === "native_only" && (
+        <p
+          role="status"
+          className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs leading-6 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
         >
-          <input
-            type="radio"
-            name={name}
-            value={id}
-            checked={value === id}
-            onChange={() => onChange(id)}
-            className="mt-1 accent-blue-600"
-          />
-          <span>
-            <strong>{title}</strong>
-            <span className="block text-xs leading-5 text-slate-500 dark:text-slate-400">
-              {description}
-            </span>
-          </span>
-        </label>
-      ))}
+          <Info size={16} className="mt-1 shrink-0" />
+          {t(
+            "لن يُقرأ النص داخل الصور بهذا الخيار. للملفات الممسوحة ضوئيًا اختر «تلقائي» أو «مع OCR».",
+            "This skips text in images. For scans, choose Automatic or With OCR.",
+          )}
+        </p>
+      )}
     </fieldset>
   );
 }

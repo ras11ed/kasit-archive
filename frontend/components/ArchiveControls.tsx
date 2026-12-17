@@ -59,7 +59,7 @@ export default function ArchiveControls({doc}:{doc:ArchiveDetails}) {
       form.append('mode',action);
       if (action==='replace' && file) {form.append('file',file);if(isPdf(file))form.append('pdfMode',pdfMode);}
       const {id}=await api<{id:string}>(`/api/documents/${doc.id}/versions`,{method:'POST',body:form});
-      router.push(`/${action==='text'?'ocr-review':'document'}?docId=${id}`);
+      router.push(`/${action==='text'?'ocr-review':'document'}?docId=${id}${action==='replace'?'&review=1':''}`);
     } catch(e) {
       setBusy(false);
       setError(e instanceof Error ? e.message : String(e));

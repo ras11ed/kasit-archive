@@ -5,6 +5,7 @@ import { formatBytes, StatusBadge, type DocumentStatus } from './ui';
 
 export interface ArchiveFile {
   metadata?:Record<string,string>;
+  indexDelayed?:boolean;
   revision: number;
   id: string;
   fileName: string;
@@ -15,6 +16,7 @@ export interface ArchiveFile {
   uploadedBy: string;
   createdAt: string;
   canReview: boolean;
+  isMine:boolean;
 }
 
 function FileIcon({ name }: { name: string }) {
@@ -46,7 +48,7 @@ export function ArchiveFiles({ files, grid, stars, toggle }: {
       {files.map(file => {
         const starred = stars.includes(file.id);
         const review = file.canReview && file.status === 'pending_review';
-        const action = review ? t('مراجعة', 'Review') : t('اسأل فِكر', 'Ask Fikr');
+        const action=t('اسأل فِكر','Ask Fikr');
         const starLabel = starred ? t('إزالة من المفضلة', 'Unstar') : t('إضافة للمفضلة', 'Star');
         return (
           <article key={file.id} className={`relative flex flex-wrap items-center gap-3 border-slate-100 p-3 text-sm transition hover:bg-blue-50/60 focus-within:bg-blue-50/60 dark:border-slate-800 dark:hover:bg-slate-800 dark:focus-within:bg-slate-800 ${grid ? 'rounded-xl border shadow-xs' : columns + ' border-b last:border-0'}`}>
@@ -62,13 +64,13 @@ export function ArchiveFiles({ files, grid, stars, toggle }: {
               </div>
             </Link>
             <span className={`truncate text-xs text-slate-500 dark:text-slate-400 ${grid ? 'w-full text-center' : 'hidden xl:block'}`} title={file.uploadedBy}>{file.uploadedBy}</span>
-            <div><StatusBadge status={file.status} lang={lang} /></div>
+            <div>{review?<Link className="relative inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-200" href={'/ocr-review?docId='+file.id}><ClipboardCheck size={15}/>{file.isMine?t('اعتماد ملفي','Review mine'):t('مراجعة','Review')}</Link>:file.indexDelayed?<span className="text-xs font-bold text-amber-700 dark:text-amber-300">{t('تأخرت الفهرسة','Indexing delayed')}</span>:<StatusBadge status={file.status} lang={lang} />}</div>
             <time dateTime={file.createdAt} className="text-xs text-slate-500 dark:text-slate-400">{dates.format(new Date(file.createdAt))}</time>
             <div className="relative ms-auto flex items-center">
-              {(review || file.status === 'indexed') && (
-                <Link title={action} aria-label={action} href={`/${review ? 'ocr-review' : 'chat'}?docId=${file.id}`}
+              {file.status === 'indexed' && (
+                <Link title={action} aria-label={action} href={`/chat?docId=${file.id}`}
                   className="rounded-lg p-2 text-blue-600 hover:bg-blue-500/10 dark:text-blue-400">
-                  {review ? <ClipboardCheck size={17} /> : <Sparkles size={17} />}
+                  <Sparkles size={17} />
                 </Link>
               )}
               <button title={starLabel} aria-label={starLabel} aria-pressed={starred} onClick={() => toggle(file.id)}

@@ -1,3 +1,5 @@
+import { replacementKey } from "@/lib/ocr-recovery";
+import { emptyPages } from "@/lib/extraction";
 import { NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { sql, and, eq } from "drizzle-orm";
@@ -59,16 +61,68 @@ export async function GET(
     !(await allowedToReview(user, id))
   )
     return forbidden();
+  const recovery = async () => {
+    if (
+      document.status !== "pending_review" ||
+      document.reviewedBy ||
+      document.reviewedAt ||
+      !/\.pdf$/i.test(document.fileName)
+    )
+      return false;
+    const { rows } =
+      await db.execute(sql`select 1 from documents d where d.id=${id} and d.status='pending_review'
+      and not exists(select from review_drafts where document_id=d.id and edits<>'{}'::jsonb)
+      and not exists(select from documents prev where prev.archive_id=d.archive_id and prev.revision<d.revision and prev.storage_path=d.storage_path)`);
+    return rows.length > 0;
+  };
   try {
-    const result = await aiService<{ units: unknown[] }>(
-      `/documents/${id}/review`,
-    );
+    const result = await aiService<{
+      units: { unitId: string; content: string }[];
+    }>(`/documents/${id}/review`);
     if (document.status !== "pending_review") return NextResponse.json(result);
+    const [canRecover, draft] = await Promise.all([
+      recovery(),
+      personal(user.id, id),
+    ]);
+    const retryInfo = {
+      canRecover,
+      replaceKey: canRecover ? replacementKey(id, result.units) : undefined,
+    };
+    if (new URL(_request.url).searchParams.get("summary") === "1") {
+      const { edits } = draft;
+      return NextResponse.json(
+        {
+          ...retryInfo,
+          total: result.units.length,
+          blank: emptyPages(result.units, edits).length,
+        },
+        { headers: { "cache-control": "private, no-store" } },
+      );
+    }
     return NextResponse.json(
-      { ...result, ...(await personal(user.id, id)) },
+      { ...result, ...retryInfo, ...draft },
       { headers: { "cache-control": "private, no-store" } },
     );
   } catch (err) {
+    if (
+      err instanceof AiServiceError &&
+      err.status === 404 &&
+      err.message.includes("No extraction result") &&
+      document.status === "pending_review" &&
+      /\.pdf$/i.test(document.fileName) &&
+      !document.reviewedAt &&
+      !document.reviewedBy
+    ) {
+      return NextResponse.json(
+        {
+          units: [],
+          missing: true,
+          canRecover: await recovery(),
+          ...(await personal(user.id, id)),
+        },
+        { headers: { "cache-control": "private, no-store" } },
+      );
+    }
     return failure(err);
   }
 }
@@ -108,6 +162,26 @@ export async function POST(
     current = await aiService<{ units: Unit[] }>(`/documents/${id}/review`);
   } catch (e) {
     return failure(e);
+  }
+  const blanks = emptyPages(current.units, draft.edits);
+  if (blanks.length === current.units.length) {
+    return NextResponse.json(
+      { error: "لا يمكن اعتماد مستند فارغ. Cannot approve an empty document." },
+      { status: 422 },
+    );
+  }
+  if (
+    /\.pdf$/i.test(document.fileName) &&
+    blanks.length &&
+    JSON.stringify(body.confirmedBlankPages) !== JSON.stringify(blanks)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "تحقق من الصفحات الفارغة في الأصل. Verify blank pages against the original.",
+      },
+      { status: 422 },
+    );
   }
   const units = current.units
     .filter((u) => u.editable)

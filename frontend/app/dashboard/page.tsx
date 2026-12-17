@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
-  ArrowDownWideNarrow, ChevronDown, ChevronRight, Files, Folder, FolderOpen, FolderTree,
+  Sparkles, ClipboardCheck, FileCheck2, ArrowDownWideNarrow, ChevronDown, ChevronRight, Files, Folder, FolderOpen, FolderTree,
   HardDrive, LayoutGrid, List, Search, SlidersHorizontal, Star, UploadCloud, X, Trash2,
 } from 'lucide-react';
 import AppShell, { useApp, usePreference } from '@/components/AppShell';
@@ -69,7 +69,7 @@ function Dashboard() {
           if (stopped) return;
           setPrograms(data.programs.filter(p => p.canUpload));
           setDocuments(documents);
-          if (documents.some(d => BUSY_STATUSES.includes(d.status))) timer = setTimeout(load, 4000);
+          if (documents.some(d => BUSY_STATUSES.includes(d.status) && !d.indexDelayed)) timer = setTimeout(load, 4000);
         })
         .catch(e => { if (!stopped) setError(e.message); });
     load();
@@ -86,6 +86,7 @@ function Dashboard() {
   const favorites = t('المفضلة', 'Starred');
   const title = starred ? favorites : program?.name ?? (department ? departmentName(department) : root);
   const all = documents ?? [];
+  const mine=all.filter(d=>d.canReview&&d.isMine&&d.status==="pending_review");
   const filesUnder = (children: Program[]) => all.filter(d => children.some(p => d.programIds.includes(p.id)));
   const scoped = starred ? all.filter(d => stars.includes(d.id)) : program ? filesUnder([program]) :
     department ? filesUnder(programsOf(department.departmentId)) : all;
@@ -158,6 +159,22 @@ function Dashboard() {
       </aside>
 
       <section className={`min-h-[76vh] min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-slate-900 ${tree ? 'max-lg:hidden' : ''}`}>
+        {!folder && <div className="relative isolate mb-5 flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl bg-linear-to-r from-[#0c2565] via-blue-800 to-indigo-700 px-5 py-5 text-white sm:px-6">
+          <svg aria-hidden="true" className="pointer-events-none absolute inset-y-0 end-0 -z-10 h-full w-80 opacity-30" viewBox="0 0 320 120" fill="none" preserveAspectRatio="xMidYMid slice">{Array.from({length:14},(_,i)=><path key={i} stroke="#99dfff" strokeWidth=".8" d={`M-20 ${60+i*5} C70 ${-150+i*14} 180 ${270-i*8} 360 ${-24+i*5}`}/>)}</svg>
+          <Link href="/chat" className="flex min-w-0 flex-1 items-center gap-4">
+            <span className="grid size-12 shrink-0 place-items-center rounded-2xl border border-white/25 bg-white/10"><Sparkles size={26} className="text-cyan-100"/></span>
+            <div><strong className="text-xl font-black">{t('اسأل فِكر','Ask Fikr')}</strong>
+            <p className="mt-1 text-xs leading-6 text-blue-100 sm:text-sm">{t('ابحث في ملفاتك المعتمدة، أو اطلب تقريرًا عن الأدلة الناقصة.','Search approved files or request a missing evidence report.')}</p></div>
+          </Link>
+          <div className="flex flex-wrap gap-2 text-xs font-extrabold sm:text-sm">
+            <Link href="/chat" className="rounded-xl bg-white px-4 py-2.5 text-blue-800 hover:bg-blue-50">{t('بدء محادثة','Start chat')}</Link>
+            <Link href="/quality" className="inline-flex items-center gap-2 rounded-xl border border-white/40 bg-blue-950/25 px-3 py-2.5 hover:bg-blue-950/50"><ClipboardCheck size={16}/>{t('أدلة الجودة','Quality evidence')}</Link>
+          </div>
+        </div>}
+        {!folder&&mine.length>0&&<Link href={'/ocr-review?docId='+mine[0].id} className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 hover:border-blue-400 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-200">
+          <FileCheck2 size={19}/><strong>{t('ملفاتي بانتظار اعتمادي','My files awaiting approval')} ({mine.length})</strong>
+          <span className="ms-auto font-bold">{t('ابدأ المراجعة ←','Start review →')}</span>
+        </Link>}
         <div className="mb-5 flex flex-wrap items-center gap-3 border-b border-slate-100 pb-5 dark:border-slate-800">
           <button className={control + ' lg:hidden'} onClick={() => setTree(true)}><FolderTree size={16} />{t('المجلدات', 'Folders')}</button>
           <label className="order-last flex w-full items-center gap-3 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-500 focus-within:ring-2 focus-within:ring-blue-400 sm:order-none sm:max-w-2xl sm:flex-1 dark:bg-slate-800 dark:text-slate-300">

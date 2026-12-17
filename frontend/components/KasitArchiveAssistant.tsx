@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useApp } from './AppShell';
+import {readinessIntent} from '@/lib/readiness';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import type { Attachment } from './ChatAttachment';
 import { api, type DocumentStatus } from './ui';
 
+const Evidence = dynamic(()=>import('./Evidence'),{loading:()=> <div className="h-20 animate-pulse rounded-xl bg-blue-100 dark:bg-slate-800"/>});
 const RichContent = dynamic(() => import('./RichContent'));
 const ArchiveDialog = dynamic(() => import('./ChatAttachment').then(m => m.ArchiveDialog));
 const AttachmentCard = dynamic(() => import('./ChatAttachment').then(m => m.AttachmentCard));
@@ -24,6 +26,8 @@ interface Message {
   role: 'user' | 'assistant';
   content: string;
   sources?: Source[];
+  report?: boolean;
+  missing?: boolean;
   error?: boolean;
   attachment?: Attachment;
   scope?: string;
@@ -55,7 +59,7 @@ function Mark({ small = false }: { small?: boolean }) {
   );
 }
 
-type ArchiveDoc = { id: string; fileName: string; status: DocumentStatus };
+type ArchiveDoc = { published?:boolean; id: string; fileName: string; status: DocumentStatus };
 
 export default function KasitArchiveAssistant() {
   const { t,lang } = useApp();
@@ -87,7 +91,7 @@ export default function KasitArchiveAssistant() {
       const id = initialScope.current;
       if (id && !documents.some(d => d.id === id)) {
         const { document } = await api<{ document: ArchiveDoc }>('/api/documents/' + encodeURIComponent(id));
-        if (document.status === 'indexed') documents.unshift(document);
+        if (document.status === 'indexed' && document.published) documents.unshift(document);
       }
       if (active) {
         setDocs(prev => [...prev.filter(p => !documents.some(d => d.id === p.id)), ...documents]);
@@ -127,14 +131,21 @@ export default function KasitArchiveAssistant() {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [messages, loading]);
 
+  function readiness(question:string) {
+    setMessages(prev=>[...prev,{role:'user',content:question,scope:''},{role:'assistant',content:t('بحسب البرامج المتاحة لك','Based on your accessible programs'),report:true,missing:readinessIntent(question)==='missing'}]);
+    setInput('');setWarning('');
+  }
   const send = async () => {
     const message = input.trim();
     if (!message || loading || !ready) return;
+    if (!scope && readinessIntent(message)) {
+      readiness(message); return;
+    }
 
     // Previous successful exchanges, for follow-up questions.
     const history = messages.flatMap((m, i) => {
       const reply = messages[i + 1];
-      return m.role === 'user' && !m.attachment && m.scope === scope && reply?.role === 'assistant' && !reply.error
+      return m.role === 'user' && !m.attachment && m.scope === scope && reply?.role === 'assistant' && !reply.error && !reply.report
         ? [{ question: m.content, answer: reply.content, sourceIds: reply.sources?.map(s => s.documentId) ?? [] }]
         : [];
     });
@@ -222,6 +233,7 @@ export default function KasitArchiveAssistant() {
                 {t('اسألني عن مستنداتك وسأجيبك مع المصادر، أو اسحب ملفًا هنا لأرشفته.', 'Ask a question for answers with sources, or drop a file here to archive it.')}
               </p>
               <div className="mt-7 flex flex-wrap justify-center gap-2">
+                {!scope&&<button className={action} onClick={()=>readiness(t('ما مدى جاهزية البرامج للاعتماد؟','Show accreditation readiness'))}><span className="text-blue-600">◈</span>{t('تقرير الجاهزية','Readiness report')}</button>}
                 <button className={action} onClick={() => attach()}><span className="text-blue-600">↥</span>{t('أرشفة ملف', 'Archive a file')}</button>
                 <button className={action} onClick={() => prompt(selected ? t('لخّص أهم النقاط في هذا المستند مع المصادر.', 'Summarize this document with sources.') : t('لخّص ما ورد في الأرشيف عن ', 'Summarize the archive findings on '))}><span className="text-violet-500">✦</span>{t('تلخيص', 'Summarize')}</button>
                 <button className={action} onClick={() => prompt(t('ما الذي ورد في المستندات عن ', 'What do the documents say about '))}><span className="text-teal-600">⌕</span>{t('بحث بالمصادر', 'Find sources')}</button>
@@ -240,6 +252,7 @@ export default function KasitArchiveAssistant() {
               <div className={m.role === 'user' ? 'max-w-[88%] whitespace-pre-wrap rounded-2xl rounded-ee-sm bg-blue-600 px-5 py-3 text-white wrap-anywhere' : m.error ? 'text-red-600' : 'min-w-0 flex-1'}>
                 {m.role === 'user' && m.scopeName && <div className="mb-1 truncate text-xs text-blue-100">{m.scopeName}</div>}
                 {m.role === 'assistant' && !m.error ? <RichContent content={m.content} format="markdown" /> : <bdi>{m.content}</bdi>}
+                {m.report&&<div className="mt-3"><Evidence report missing={m.missing}/></div>}
                 {!!m.sources?.length && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button className="text-xs font-bold text-blue-600" onClick={()=>import('@/lib/export-answer').then(r=>r.exportAnswer('Fikr',[[messages[i-1]?.content??''],[m.content],...groupSources(m.sources!).map(s=>[s.fileName,'v'+s.revision,s.location,location.origin+'/document?docId='+s.documentId])],lang==='ar')).catch(e=>setWarning(String(e)))}>Word ↓</button>

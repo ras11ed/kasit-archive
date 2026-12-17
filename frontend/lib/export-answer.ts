@@ -13,14 +13,20 @@ export async function exportAnswer(
 ) {
   const label = "KASIT Archive · " + new Date().toISOString().slice(0, 10);
 
-  const { Document, Packer, Paragraph, TextRun } = await import("docx");
+  const { Document, Packer, Paragraph, TextRun, ExternalHyperlink } =
+    await import("docx");
   const file = new Document({
     sections: [
       {
         children: [
           name,
           label,
-          ...rows.map((row) => row.join("  |  ")),
+          ...rows.flatMap((row) => {
+            const last = row.at(-1) ?? "";
+            return last.startsWith(location.origin + "/document?docId=")
+              ? [row.slice(0, -1).join("  |  "), last]
+              : [row.join("  |  ")];
+          }),
         ].flatMap((r, i) =>
           r.split("\n").map(
             (line) =>
@@ -28,12 +34,23 @@ export async function exportAnswer(
                 bidirectional: rtl,
                 spacing: { after: 140 },
                 children: [
-                  new TextRun({
-                    text: line,
-                    bold: i === 0 || i === 2,
-                    rightToLeft: rtl,
-                    size: i === 0 ? 34 : 23,
-                  }),
+                  line.startsWith(location.origin + "/document?docId=") &&
+                  /^[a-f0-9-]{36}$/i.test(line.split("=")[1] ?? "")
+                    ? new ExternalHyperlink({
+                        link: line,
+                        children: [
+                          new TextRun({
+                            text: rtl ? "فتح المستند" : "Open document",
+                            style: "Hyperlink",
+                          }),
+                        ],
+                      })
+                    : new TextRun({
+                        text: line,
+                        bold: i === 0 || i === 2,
+                        rightToLeft: rtl,
+                        size: i === 0 ? 34 : 23,
+                      }),
                 ],
               }),
           ),

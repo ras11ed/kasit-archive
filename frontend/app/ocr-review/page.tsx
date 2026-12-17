@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import AppShell, { useApp } from "@/components/AppShell";
+import { emptyPages, hasText } from "@/lib/extraction";
+import OcrRecovery from "@/components/OcrRecovery";
+import { FileWarning } from "lucide-react";
 import OriginalPreview from "@/components/OriginalPreview";
 import RichContent, {
   unitLabel,
@@ -14,6 +17,8 @@ import { TableEditor, type View, type Action } from "@/components/TableEditor";
 import { api, buttonClass, Card, formatDate, Notice } from "@/components/ui";
 
 interface PendingDocument {
+  isMine:boolean;
+  uploadedBy:string;
   id: string;
   revision: number;
   fileName: string;
@@ -74,10 +79,22 @@ function explain(message: string) {
   ];
   return reasons.find(([pattern]) => pattern.test(message))?.[1] ?? message;
 }
-function ReviewEditor({ doc }: { doc: PendingDocument }) {
+function ReviewEditor({
+  doc,
+  onReady,
+}: {
+  doc: PendingDocument;
+  onReady: () => void;
+}) {
   const { t } = useApp();
   const router = useRouter();
   const url = "/api/documents/" + doc.id + "/review";
+  const [confirmed, setConfirmed] = useState("");
+  const [recovering, setRecovering] = useState(false);
+  const [retryInfo, setRetryInfo] = useState<{
+    canRecover: boolean;
+    replaceKey?: string;
+  }>();
   const [units, setUnits] = useState<ReviewUnit[]>();
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [version, setVersion] = useState<string | null>(null);
@@ -93,12 +110,15 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
   useEffect(() => {
     let live = true;
     api<{
+      canRecover: boolean;
+      replaceKey?: string;
       units: ReviewUnit[];
       edits: Record<string, string>;
       version: string | null;
     }>(url)
       .then((r) => {
         if (live) {
+          setRetryInfo({ canRecover: r.canRecover, replaceKey: r.replaceKey });
           setUnits(r.units);
           setEdits(r.edits ?? {});
           setVersion(r.version ?? null);
@@ -140,7 +160,7 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
     };
   }, [dirty, busy, t]);
   async function send(u: ReviewUnit, action: Action, step = 0) {
-    if (busy || submitting) return false;
+    if (busy || submitting || recovering) return false;
     const read = action.kind === "read";
     setBusy(true);
     setError("");
@@ -181,9 +201,19 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
       setBusy(false);
     }
   }
-  const blocked = dirty || busy || submitting;
+  const pdf = /\.pdf$/i.test(doc.fileName);
+  const blanks = emptyPages(units ?? [], edits);
+
+  const empty = units?.length === blanks.length;
+  const needsCheck = pdf && blanks.length > 0 && !empty;
+  const blocked = dirty || busy || submitting || recovering;
+  const noApproval =
+    blocked ||
+    empty ||
+    (needsCheck && confirmed !== blanks.join(",")) ||
+    Object.values(issues).some(Boolean);
   const approve = async () => {
-    if (!units || blocked) return;
+    if (!units || noApproval) return;
     setSubmitting(true);
     setError("");
     try {
@@ -191,6 +221,7 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
         method: "POST",
         json: {
           version,
+          confirmedBlankPages: needsCheck ? blanks : [],
           units: units
             .filter((u) => u.editable)
             .map((u) => ({
@@ -211,7 +242,12 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="break-all text-xl font-black">{doc.fileName}</h1>
+        <h1
+          dir="auto"
+          className="min-w-0 flex-1 basis-60 wrap-anywhere text-xl font-black"
+        >
+          {doc.fileName}
+        </h1>
         <span role="status" className="text-xs">
           {busy
             ? t("جارٍ التحديث…", "Updating…")
@@ -223,13 +259,17 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
         </span>
         <button
           onClick={approve}
-          disabled={!units || blocked || Object.values(issues).some(Boolean)}
+          disabled={!units || noApproval}
           className={buttonClass}
         >
           {submitting
             ? t("جارٍ الاعتماد…", "Approving…")
-            : t("اعتماد وأرشفة", "Approve and archive")}
+            : doc.isMine?t("اعتماد وأرشفة ملفي","Approve my file"):t("اعتماد وأرشفة", "Approve and archive")}
         </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs font-bold leading-6">
+        <span className="rounded-lg bg-blue-100 px-3 py-1 text-blue-800 dark:bg-blue-950 dark:text-blue-200">{doc.isMine?t("رفعتَه أنت · يمكنك اعتماده مباشرة","Your upload · ready for your approval"):t("مراجعة إشرافية","Supervisor review")+" · "+doc.uploadedBy}</span>
+        <span className="min-w-0 wrap-anywhere text-slate-600 dark:text-slate-300">{t("وجهة الأرشفة","Archive destination")} · <bdi>{doc.programName}</bdi></span>
       </div>
       <p className="text-sm text-slate-500">
         {t(
@@ -237,6 +277,90 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
           "Compare with the original and save edits before approval. Approved content is indexed under your name.",
         )}
       </p>
+      {units && !recovering && (empty || blanks.length > 0) && (
+        <section
+          className="flex flex-wrap items-start gap-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100"
+          role="status"
+        >
+          <FileWarning className="shrink-0" size={22} />
+          <div className="min-w-0 flex-1 basis-60 space-y-2 text-sm leading-6">
+            <h2 className="font-extrabold">
+              {!units.length
+                ? t("نتيجة الاستخراج غير متاحة", "Extraction unavailable")
+                : empty
+                  ? t("لم يُستخرج نص من المستند", "No text was extracted")
+                  : t("صفحات بلا نص مستخرج", "Pages without extracted text")}
+            </h2>
+            {pdf && blanks.length > 0 && (
+              <p>
+                {t("الصفحات", "Pages")}{" "}
+                <bdi className="wrap-anywhere">{blanks.join(", ")}</bdi> ·{" "}
+                {t("من أصل", "out of")} {units.length}
+              </p>
+            )}
+            <p>
+              {pdf
+                ? t(
+                    "قارن الصفحات بالأصل. إذا ظهر نص داخل صورة، استخدم التعرّف الضوئي لقراءته.",
+                    "Compare against the original. If text appears inside an image, use OCR to read it.",
+                  )
+                : t(
+                    "تحقّق من الملف الأصلي قبل المتابعة.",
+                    "Check the original file before continuing.",
+                  )}
+            </p>
+            {pdf && version && (
+              <p className="font-bold">
+                {t(
+                  "المسودة محفوظة. إعادة الاستخراج معطّلة لحماية التعديلات.",
+                  "Saved edits are protected. Re-extraction is unavailable while a draft exists.",
+                )}
+              </p>
+            )}
+            {needsCheck && (
+              <label className="flex items-start gap-2 font-bold">
+                <input
+                  type="checkbox"
+                  disabled={blocked}
+                  className="mt-1.5 accent-blue-600"
+                  checked={confirmed === blanks.join(",")}
+                  onChange={(e) =>
+                    setConfirmed(e.target.checked ? blanks.join(",") : "")
+                  }
+                />
+                {t(
+                  "راجعت الأصل وأؤكد أن هذه الصفحات لا تحتوي على نص مطلوب.",
+                  "I checked the original. These pages contain no required text.",
+                )}
+              </label>
+            )}
+          </div>
+        </section>
+      )}
+      {units && pdf && !version && retryInfo?.canRecover && (
+        <div className="rounded-2xl border border-blue-200 bg-white p-4 dark:border-blue-900 dark:bg-slate-900">
+          {!recovering && !empty && !blanks.length && (
+            <p className="mb-2 text-sm font-bold">
+              {t("النص ناقص أو غير مقروء؟", "Text missing or unreadable?")}
+            </p>
+          )}
+          <OcrRecovery
+            id={doc.id}
+            replaceKey={retryInfo.replaceKey}
+            onLock={setRecovering}
+            onReady={onReady}
+            disabled={blocked}
+          />
+        </div>
+      )}
+      {pdf && units && !version && retryInfo?.canRecover === false && empty && (
+        <Notice>
+          {t(
+            "تعذّرت إعادة القراءة لحماية مسودة محفوظة أو إصدار مبني على نص معتمد.",
+            "Re-extraction is locked to protect saved drafts or a revision of approved text.",
+          )}
+        </Notice>
+      )}
       {error && (
         <div className="sticky top-0 z-30" role="alert">
           <Notice>
@@ -258,110 +382,120 @@ function ReviewEditor({ doc }: { doc: PendingDocument }) {
         </Card>
         <div className="min-w-0 space-y-4">
           {!units && !error && <p>{t("جارٍ التحميل…", "Loading…")}</p>}
-          {units?.map((unit) => {
-            const value = edits[unit.unitId] ?? unit.content;
-            const view = active?.id === unit.unitId ? active.view : null;
-            return (
-              <Card
-                key={unit.unitId}
-                title={
-                  <span>
-                    {unitLabel(unit, t)}{" "}
-                    {unit.score !== null && (
-                      <small className="text-slate-500">
-                        {Math.round(unit.score * 100)}%
-                      </small>
-                    )}{" "}
-                    {unit.editable &&
-                      (unit.reasons.length > 0 ||
-                        (unit.score !== null && unit.score < 0.85)) && (
-                        <small className="text-amber-600">
-                          {t("راجع الأصل", "Check original")}
+          {!recovering &&
+            units?.map((unit) => {
+              const value = edits[unit.unitId] ?? unit.content;
+              const view = active?.id === unit.unitId ? active.view : null;
+              return (
+                <Card
+                  key={unit.unitId}
+                  title={
+                    <span>
+                      {unitLabel(unit, t)}{" "}
+                      {unit.score !== null && (
+                        <small className="text-slate-500">
+                          {Math.round(unit.score * 100)}%
                         </small>
                       )}{" "}
-                    {value !== unit.content && (
-                      <small className="text-blue-600">
-                        {t("معدّل", "Edited")}
-                      </small>
-                    )}
-                  </span>
-                }
-                actions={
-                  unit.editable &&
-                  unit.contentFormat !== "structured_cells" && (
-                    <button
-                      disabled={blocked}
-                      className={btn}
-                      onClick={() =>
-                        view
-                          ? setActive(undefined)
-                          : send(unit, { kind: "read" })
-                      }
+                      {unit.editable &&
+                        (unit.reasons.length > 0 ||
+                          (unit.score !== null && unit.score < 0.85)) && (
+                          <small className="text-amber-600">
+                            {t("راجع الأصل", "Check original")}
+                          </small>
+                        )}{" "}
+                      {value !== unit.content && (
+                        <small className="text-blue-600">
+                          {t("معدّل", "Edited")}
+                        </small>
+                      )}
+                    </span>
+                  }
+                  actions={
+                    unit.editable &&
+                    unit.contentFormat !== "structured_cells" && (
+                      <button
+                        disabled={blocked}
+                        className={btn}
+                        onClick={() =>
+                          view
+                            ? setActive(undefined)
+                            : send(unit, { kind: "read" })
+                        }
+                      >
+                        {view ? t("معاينة", "Preview") : t("تحرير", "Edit")}
+                      </button>
+                    )
+                  }
+                >
+                  {view ? (
+                    <fieldset
+                      className="min-w-0 space-y-3"
+                      disabled={busy || submitting || recovering}
                     >
-                      {view ? t("معاينة", "Preview") : t("تحرير", "Edit")}
-                    </button>
-                  )
-                }
-              >
-                {view ? (
-                  <fieldset
-                    className="min-w-0 space-y-3"
-                    disabled={busy || submitting}
-                  >
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        className={btn}
-                        disabled={dirty || !past.length}
-                        onClick={() =>
-                          send(unit, { kind: "history", ...past.at(-1) }, -1)
-                        }
-                      >
-                        {t("تراجع", "Undo")}
-                      </button>
-                      <button
-                        className={btn}
-                        disabled={dirty || !future.length}
-                        onClick={() =>
-                          send(unit, { kind: "history", ...future.at(-1) }, 1)
-                        }
-                      >
-                        {t("إعادة", "Redo")}
-                      </button>
-                    </div>
-                    <TableEditor
-                      key={unit.unitId}
-                      view={view}
-                      send={(a) => send(unit, a)}
-                      dirty={dirty}
-                      mark={mark}
-                    />
-                  </fieldset>
-                ) : (
-                  <>
-                    {issues[unit.unitId] && (
-                      <Notice>
-                        {t(explain(issues[unit.unitId]), issues[unit.unitId])}
-                      </Notice>
-                    )}
-                    {unit.contentFormat === "structured_cells" && (
-                      <p className="text-xs">
-                        {t(
-                          "ورقة بيانات للعرض فقط. هذا التنسيق لا يدعم عمليات محرر الجداول.",
-                          "Worksheet preview only. This format does not support table operations.",
-                        )}
-                      </p>
-                    )}
-                    <div className="max-h-[70vh] overflow-auto">
-                      <RichContent
-                        content={value}
-                        format={unit.contentFormat}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          className={btn}
+                          disabled={dirty || !past.length}
+                          onClick={() =>
+                            send(unit, { kind: "history", ...past.at(-1) }, -1)
+                          }
+                        >
+                          {t("تراجع", "Undo")}
+                        </button>
+                        <button
+                          className={btn}
+                          disabled={dirty || !future.length}
+                          onClick={() =>
+                            send(unit, { kind: "history", ...future.at(-1) }, 1)
+                          }
+                        >
+                          {t("إعادة", "Redo")}
+                        </button>
+                      </div>
+                      <TableEditor
+                        key={unit.unitId}
+                        view={view}
+                        send={(a) => send(unit, a)}
+                        dirty={dirty}
+                        mark={mark}
                       />
-                    </div>
-                  </>
-                )}
-              </Card>
-            );
-          })}
+                    </fieldset>
+                  ) : (
+                    <>
+                      {issues[unit.unitId] && (
+                        <Notice>
+                          {t(explain(issues[unit.unitId]), issues[unit.unitId])}
+                        </Notice>
+                      )}
+                      {unit.contentFormat === "structured_cells" && (
+                        <p className="text-xs">
+                          {t(
+                            "ورقة بيانات للعرض فقط. هذا التنسيق لا يدعم عمليات محرر الجداول.",
+                            "Worksheet preview only. This format does not support table operations.",
+                          )}
+                        </p>
+                      )}
+                      <div className="max-h-[70vh] overflow-auto">
+                        {hasText(value) ? (
+                          <RichContent
+                            content={value}
+                            format={unit.contentFormat}
+                          />
+                        ) : (
+                          <p className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500 dark:text-slate-300">
+                            {t(
+                              "لا يوجد نص مستخرج هنا. راجع الأصل.",
+                              "No text extracted here. Check the original.",
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </Card>
+              );
+            })}
         </div>
       </div>
     </div>
@@ -375,17 +509,26 @@ function Review({ docId }: { docId: string | null }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    let live = true;
     api<{ documents: PendingDocument[] }>(
       "/api/documents?status=pending_review&view=review",
     )
       .then(({ documents }) => {
+        if (!live) return;
+        setError("");
         setPending(documents);
         if (!docId && documents[0])
           router.replace(`/ocr-review?docId=${documents[0].id}`);
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
   }, [docId, router]);
 
+  const [cycle, setCycle] = useState(0);
   const selected = pending?.find((d) => d.id === docId);
 
   return (
@@ -395,7 +538,8 @@ function Review({ docId }: { docId: string | null }) {
         open={!selected}
       >
         <summary className="cursor-pointer text-sm font-bold">
-          {t("قائمة الانتظار", "Review queue")} ({pending?.length ?? 0})
+          {t("قائمة المراجعة", "Review queue")} ({pending?.length ?? 0})
+          {pending?.some(d=>d.isMine)&&<span className="ms-3 rounded-full bg-blue-100 px-3 py-1 text-xs text-blue-800 dark:bg-blue-950 dark:text-blue-200">{t("ملفاتي","My uploads")} · {pending.filter(d=>d.isMine).length}</span>}
         </summary>
         <h2 className="text-sm font-extrabold text-slate-500">
           {t("بانتظار المراجعة", "Awaiting review")}
@@ -414,7 +558,7 @@ function Review({ docId }: { docId: string | null }) {
           <Link
             key={d.id}
             href={`/ocr-review?docId=${d.id}`}
-            className={`block rounded-xl border p-3 text-sm ${
+            className={`mt-2 block rounded-xl border p-3 text-sm ${
               d.id === docId
                 ? "border-blue-600 bg-blue-50 dark:bg-blue-950"
                 : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900"
@@ -424,7 +568,7 @@ function Review({ docId }: { docId: string | null }) {
               {d.fileName} · {t("إصدار", "v")} {d.revision}
             </div>
             <div className="truncate text-xs text-slate-500">
-              {d.programName} · {formatDate(d.createdAt, lang)}
+              {d.isMine?t("ملفي","My upload"):d.uploadedBy} · {d.programName} · {formatDate(d.createdAt, lang)}
             </div>
           </Link>
         ))}
@@ -432,12 +576,18 @@ function Review({ docId }: { docId: string | null }) {
 
       <div className="min-w-0">
         {error && <Notice>{error}</Notice>}
-        {selected && <ReviewEditor key={selected.id} doc={selected} />}
+        {selected && (
+          <ReviewEditor
+            key={selected.id + ":" + cycle}
+            doc={selected}
+            onReady={() => setCycle((x) => x + 1)}
+          />
+        )}
         {docId && pending && !selected && (
           <Notice tone="info">
             {t(
-              "هذا المستند ليس بانتظار المراجعة.",
-              "This document is not awaiting review.",
+              "هذا المستند غير متاح لك للمراجعة حاليًا.",
+              "This document is not currently available for your review.",
             )}{" "}
             <Link href={`/document?docId=${docId}`} className="underline">
               {t("عرض المستند", "View document")}

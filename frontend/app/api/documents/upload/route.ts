@@ -17,8 +17,6 @@ import {
   academicPrograms,
   userPrograms,
   departments,
-  documents,
-  documentPrograms,
 } from "@/lib/db/schema";
 import { r2, R2_BUCKET_NAME } from "@/lib/storage/r2";
 
@@ -26,7 +24,7 @@ const MAX_FILE_SIZE = 30 * 1024 * 1024;
 
 export async function POST(request: Request) {
   let storageKey: string | null = null;
-  let documentId: string | null = null;
+
 
   try {
     // 1. Authenticate user
@@ -59,14 +57,15 @@ export async function POST(request: Request) {
 
     const departmentId = formData.get("departmentId");
     const allDepartments = departmentId === "all";
+    const mine=departmentId==="mine";
     const target = departmentId ?? programId;
     if (formData.getAll("departmentId").length + formData.getAll("programId").length !== 1 ||
-        typeof target !== "string" || (!allDepartments && !UUID.test(target))) {
+        typeof target !== "string" || (!allDepartments && !mine && !UUID.test(target))) {
       return NextResponse.json({ error: "Choose exactly one upload destination." }, { status: 400 });
     }
 
     // Resolve every active destination before checking access to the full set.
-    const programs = await db
+    const catalog = await db
       .select({ assignment: userPrograms.id, id: academicPrograms.id })
       .from(academicPrograms)
       .innerJoin(departments, eq(departments.id, academicPrograms.departmentId))
@@ -74,9 +73,15 @@ export async function POST(request: Request) {
       .where(and(
         eq(departments.isActive, true),
         eq(academicPrograms.isActive, true),
-        allDepartments ? undefined : eq(departmentId ? departments.id : academicPrograms.id, target)
+        allDepartments || mine ? undefined : eq(departmentId ? departments.id : academicPrograms.id, target)
       ));
 
+    const programs=mine?catalog.filter(p=>p.assignment||isAdmin(user)):catalog;
+    // Never broaden a shared upload if assignments changed since the user picked the destination.
+    const shown=formData.getAll("expectedProgramId");
+    if ((mine||shown.length) && (shown.length!==programs.length||programs.some(p=>!shown.includes(p.id)))) {
+      return NextResponse.json({error:"تغيّرت التخصصات المتاحة. حدّث الصفحة واختر الوجهة مجددًا. Program access changed. Refresh and retry."},{status:409});
+    }
     if (!programs.length) {
       return NextResponse.json({ error: "No active programs found." }, { status: 404 });
     }
@@ -138,34 +143,28 @@ export async function POST(request: Request) {
       })
     );
 
-    // 10. Save document metadata in Neon
-    const [newDocument] = await db
-      .insert(documents)
-      .values({contentHash, metadata:meta.data,
-        fileName: file.name,
-        fileType: mimeFor(file.name),
-        fileSize: file.size,
-        storagePath: storageKey,
-        uploadedBy: user.id,
-        status: "uploaded",
-      })
-      .returning({ id: documents.id });
-
-    if (!newDocument) {
-      throw new Error("Failed to create document record.");
+    // Check permissions again after storage I/O. Commit the record and all
+    // destinations in one statement so a reviewer never sees a partial scope.
+    const uploadedId=randomUUID();
+    const inserted=await db.execute(sql`with permitted as (
+      select p.id from academic_programs p
+      join departments dep on dep.id=p.department_id and dep.is_active
+      join users u on u.id=${user.id}::uuid and u.is_active
+      left join user_programs up on up.user_id=u.id and up.program_id=p.id
+      where p.is_active and (u.global_role='system_admin' or up.id is not null)
+        and p.id in (select jsonb_array_elements_text(${JSON.stringify(programs.map(p=>p.id))}::jsonb)::uuid)
+    ), added as (
+      insert into documents(id,content_hash,metadata,file_name,file_type,file_size,storage_path,uploaded_by,status)
+      select ${uploadedId}::uuid,${contentHash},${JSON.stringify(meta.data)}::jsonb,${file.name},${mimeFor(file.name)},${file.size},${storageKey},${user.id}::uuid,'uploaded'
+      where (select count(*) from permitted)=${programs.length}
+      returning id
+    )
+    insert into document_programs(document_id,program_id)
+      select added.id,permitted.id from added cross join permitted returning document_id`);
+    if(!inserted.rows.length){
+      await r2.send(new DeleteObjectCommand({Bucket:R2_BUCKET_NAME,Key:storageKey}));
+      return NextResponse.json({error:"تغيّرت صلاحيات الرفع. تحقق من التخصصات وأعد المحاولة. Upload permissions changed."},{status:409});
     }
-
-    documentId = newDocument.id;
-
-    // 11. One document, linked to all selected programs.
-    await db.insert(documentPrograms).values(
-      programs.map((p) => ({ documentId: newDocument.id, programId: p.id }))
-    );
-
-    // 12. Start extraction in the background (failures are recorded on the document)
-    const uploadedId = documentId;
-    const storagePath = storageKey;
-    documentId = null;
     storageKey = null;
     await startProcessing(uploadedId, file.name, fileBuffer,pdf.data);
 
@@ -178,7 +177,6 @@ export async function POST(request: Request) {
           fileName: file.name,
           fileType: mimeFor(file.name),
           fileSize: file.size,
-          storagePath,
           programId,
           departmentId,
           programIds: programs.map((p) => p.id),
@@ -188,21 +186,6 @@ export async function POST(request: Request) {
     );
   } catch (error) {
     console.error("Upload API error:", error);
-
-    // Roll back database records if necessary
-    if (documentId) {
-      try {
-        await db
-          .delete(documentPrograms)
-          .where(eq(documentPrograms.documentId, documentId));
-
-        await db
-          .delete(documents)
-          .where(eq(documents.id, documentId));
-      } catch (rollbackError) {
-        console.error("Database rollback failed:", rollbackError);
-      }
-    }
 
     // Delete uploaded object if a later step failed
     if (storageKey) {

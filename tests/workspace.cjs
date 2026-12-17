@@ -31,20 +31,28 @@ const frontendRequire = require("node:module").createRequire(
     },
   };
   const processed = [];
+  let extraction;
+  class AiServiceError extends Error {constructor(message,status){super(message);this.status=status}}
+  db.batch=async queries=>{const result=[];for(const query of queries)result.push(await query);return result};
   const stub = {
     "next/server": { NextResponse: Response, connection: async () => {} },
     "@/lib/auth": { requireUser: async () => ({ user: actor }) },
     "@/lib/db": { db },
     "@/lib/storage/r2": { r2: { send: async () => {} } },
     "@/lib/processing": {
+      readStoredFile:async()=>({data:Buffer.alloc(20)}),
       SUPPORTED_EXTENSIONS: [".pdf", ".png"],
       startProcessing: async (...args) => {
         processed.push(args[3]);
       },
     },
     "@/lib/ai-service": {
-      aiConfigured: true,
+      aiConfigured: true, AiServiceError,
       aiService: async (path, options) => {
+        if(path.endsWith("/review")&&!options&&extraction){
+          if(extraction instanceof Error) throw extraction;
+          return extraction;
+        }
         if (path.endsWith("/tables"))
           return {
             content: options.json.action.text,
@@ -95,6 +103,13 @@ const frontendRequire = require("node:module").createRequire(
   stub["./db/schema"] = stub["@/lib/db/schema"];
   stub["@/lib/access"] = load("lib/access");
   stub["./access"] = stub["@/lib/access"];
+  const {percent,readinessIntent}=load("lib/readiness");
+  assert.equal(percent([]),"—");
+  assert.equal(percent([{sources:[1,2]},{sources:[]}]),"50%");
+  assert.equal(readinessIntent("يا فِكر ما مدى جاهزية الكلية للاعتماد الأكاديمي؟"),"report");
+  assert.equal(readinessIntent("شو الأدلة الناقصة؟"),"missing");
+  assert.equal(readinessIntent("Show missing evidence"),"missing");
+  assert.equal(readinessIntent("عدد الطلاب"),null);
   const {suggestions}=load("lib/upload-suggestions");
   assert.equal(suggestions("قرار التسكين.pdf").type, "قرار تسكين مؤهل");
   assert.equal(
@@ -117,6 +132,9 @@ const frontendRequire = require("node:module").createRequire(
     term: "",
   });
   assert.equal(suggestions("خطة الفصل الثاني 2024-2025.pdf").term, "2");
+  stub["@/lib/extraction"]=load("lib/extraction");
+  stub["./extraction"]=stub["@/lib/extraction"];
+  stub["@/lib/ocr-recovery"]=load("lib/ocr-recovery");
   stub["@/lib/file-info"] = load("lib/file-info");
   const route = (n) => load("app/api/" + n + "/route");
   async function call(
@@ -186,6 +204,44 @@ const frontendRequire = require("node:module").createRequire(
       V = D + "/versions",
       chat = "ai/chat",
       A = "archive";
+    const processRoute=D+"/process";
+    const ocr={recover:true,pdfMode:"all_pages"};
+    const page=(n,content)=>({unitId:"page"+n,reference:{pageNumber:n},editable:true,content,draftHash:baseHash});
+    extraction={units:[page(1,""),page(2," \u200f ")]};
+    assert.deepEqual(await call(R,null,200,doc,"?summary=1"),{blank:2,total:2,canRecover:true});
+    await call(R,{version:null,units:[]},422);
+    await call(processRoute,{recover:true,pdfMode:"native_only"},409);
+    actor.id=peer;
+    await call(processRoute,ocr,404);
+    actor.id=doctor;
+    await pg.query("insert into review_drafts(document_id,user_id,edits) values($1,$2,$3)",[doc,head,JSON.stringify({page1:"protected"})]);
+    assert.equal((await call(R)).canRecover,false);
+    await call(processRoute,ocr,409);
+    await pg.query("delete from review_drafts where document_id=$1",[doc]);
+    await call(processRoute,ocr,202);
+    assert.equal(processed.at(-1),"all_pages");
+    await call(processRoute,ocr,409);
+    await pg.query("update documents set status='pending_review' where id=$1",[doc]);
+    extraction={units:[page(1,"٠"),page(2,"")]};
+    await call(R,{version:null,units:[]},422);
+    const mixed=(await call(R)).replaceKey;
+    assert.equal(mixed.length,64);
+    extraction={units:[page(1,"footer only"),page(2,"2/2")]};
+    await call(processRoute,{...ocr,replaceKey:mixed},409);
+    await call(processRoute,ocr,409);
+    const fresh=(await call(R,null,200,doc,"?summary=1")).replaceKey;
+    await call(processRoute,{...ocr,replaceKey:fresh},202);
+    assert.equal(processed.at(-1),"all_pages");
+    await pg.query("update documents set status='pending_review' where id=$1",[doc]);
+    extraction=new AiServiceError("No extraction result for this document.",404);
+    assert.equal((await call(R)).missing,true);
+    await call(processRoute,ocr,202);
+    await pg.query("update documents set status='failed' where id=$1",[doc]);
+    await call(processRoute,{pdfMode:"native_only"},202);
+    assert.equal(processed.at(-1),"native_only");
+    await pg.query("update documents set status='pending_review' where id=$1",[doc]);
+    extraction=null;
+    await call(processRoute,ocr,409);
     const savedDraft = await call(R, operation, 200, doc, "", "PATCH");
     assert.equal((await call(R)).edits.x, "abc");
     await call(R, operation, 409, doc, "", "PATCH");
@@ -219,6 +275,7 @@ const frontendRequire = require("node:module").createRequire(
     await call(R, operation, 409, doc, "", "PATCH");
     await pg.query("update documents set status='indexed' where id=$1", [doc]);
     assert.equal((await call(D)).document.published, true);
+    await call(processRoute,ocr,409);
     assert.equal(
       (await pg.query("select count(*)::int n from review_drafts")).rows[0].n,
       0,
@@ -273,10 +330,29 @@ const frontendRequire = require("node:module").createRequire(
     };
     await call(A, action, 409);
     actor.id = head;
+    await pg.query("update documents set status='indexing',reviewed_at=now()-interval '30 minutes' where id=$1",[v]);
+    assert.equal((await call(D,null,200,v)).document.indexDelayed,true);
+    await pg.query("update documents set status='indexed',reviewed_at=now() where id=$1",[v]);
+    const criterion={action:"create",program:p,year:"2026-2027",term:"1",title:"خطة",standard:"البرامج",due:"2026-10-01",assignee:doctor,notes:"بند تجريبي"};
+    const quality=()=>call("quality");
+    const item=(await call("quality",criterion)).id;
+    await call("quality",criterion,409);
+    await call("quality",{...criterion,title:"Bad",year:"2026-2029"},400);
+    const link={action:"link",id:item,documentId:v,seq:1};
+    await call("quality",{...link,documentId:doc},409);
+    actor.id=doctor;
+    await call("quality",link,409);
+    await call("quality",{...criterion,title:"New"},409);
+    assert.equal((await quality()).people.length,0);
+    actor.id=head;
+    await call("quality",link);
+    await call("quality",link,409);
+    assert.equal((await quality()).items[0].sources[0].id,v);
     await call(A, { ...action, reason: "  " }, 400);
     await call(A, action);
     await call(A, action, 409);
     assert.equal((await call(A)).items.length, 1);
+    assert.equal((await quality()).items[0].sources.length,0);
     actor.id = doctor;
     assert.equal((await call(saved)).list[0].answer, null);
     assert.deepEqual(
@@ -298,6 +374,12 @@ const frontendRequire = require("node:module").createRequire(
     await call(V, fd, 409, v);
     actor.id = head;
     assert.equal((await call(A)).history.length, 2);
+    assert.equal((await quality()).items[0].sources.length,1);
+    await call("quality",{...link,action:"unlink",seq:2});
+    await call("quality",{...criterion,action:"edit",id:item,title:"edit",seq:3});
+    assert.equal((await quality()).items[0].title,"edit");
+    await call("quality",{action:"retire",id:item,seq:4});
+    assert.equal((await quality()).items.length,0);
     actor.id = doctor;
     const file = new FormData();
     file.append(
@@ -338,7 +420,7 @@ const frontendRequire = require("node:module").createRequire(
     );
     await call(chat, { message: "test" }, 429);
     // PGlite lacks Neon's batch helper. Exercise both insert statements in order.
-    db.batch=async queries=>{for(const query of queries) await query};
+
     const second=randomUUID(), inactive=randomUUID();
     await pg.query("insert into departments(id,name,code)values($1,'Dept2','IT2')",[second]);
     await pg.query("insert into academic_programs(id,department_id,name,degree_level,is_active)values($1,$1,'CS','bachelor',true),($2,$1,'Old','bachelor',false)",[second,inactive]);
@@ -349,6 +431,53 @@ const frontendRequire = require("node:module").createRequire(
     assert.equal((await addAll()).count,1);
     assert.equal((await addAll()).count,0);
     assert.equal((await pg.query("select role from user_programs where user_id=$1 and program_id=$2",[head,p])).rows[0].role,"department_head");
+    // Ordinary accounts can approve only their own submissions and only while
+    // still authorized for every active destination, even if the form was open.
+    const upload="documents/upload", shared=new FormData();
+    shared.set("file",new File(["shared-author-test"],"shared.pdf"));
+    shared.set("programId",second);
+    await call(upload,shared,403);
+    shared.delete("programId");
+    shared.set("departmentId","all");
+    await call(upload,shared,403);
+    shared.set("departmentId","mine");
+    shared.append("expectedProgramId",p);
+    shared.append("expectedProgramId",second);
+    await call(upload,shared,409);
+    await pg.query("insert into user_programs(user_id,program_id,role) values($1,$2,'authorized_doctor')",[doctor,second]);
+    const submission=(await call(upload,shared,201)).document;
+    assert.deepEqual(submission.programIds.sort(),[p,second].sort());
+    const own=submission.id;
+    await pg.query("update documents set status='pending_review' where id=$1",[own]);
+    const queue=async()=>(await call("documents",null,200,own,"?view=review")).documents;
+    const approval={version:null,units:[{unitId:"x",baseHash,content:"new"}]};
+    assert.equal((await queue()).find(x=>x.id===own).isMine,true);
+    actor.id=peer;
+    assert.ok(!(await queue()).some(d=>d.id===own));
+    await call(R,approval,404,own);
+    actor.id=head;
+    assert.ok(!(await queue()).some(d=>d.id===own));
+    await call(R,approval,403,own);
+    actor.id=doctor;
+    await pg.query("update departments set is_active=false where id=$1",[second]);
+    await call(R,approval,403,own);
+    assert.ok(!(await queue()).some(d=>d.id===own));
+    await pg.query("update departments set is_active=true where id=$1",[second]);
+    await pg.query("delete from user_programs where user_id=$1 and program_id=$2",[doctor,second]);
+    await call(R,approval,403,own);
+    await pg.query("insert into user_programs(user_id,program_id,role) values($1,$2,'authorized_doctor')",[doctor,second]);
+    await call(R,approval,202,own);
+    await call(R,approval,409,own);
+    const record=(await pg.query("select status,reviewed_by from documents where id=$1",[own])).rows[0];
+    assert.equal(record.reviewed_by,doctor);
+    assert.equal(record.status,"indexing");
+    assert.ok(!(await queue()).some(d=>d.id===own));
+    actor.id=peer;
+    await call(D,null,404,own);
+    await pg.query("update documents set status='indexed' where id=$1",[own]);
+    assert.equal((await call(D,null,200,own)).document.published,true);
+    assert.equal((await call(D,null,200,own)).document.canReview,false);
+    await call(R,approval,403,own);
     console.log("Archive API tests passed");
     await pg.close();
   })().catch((e) => {

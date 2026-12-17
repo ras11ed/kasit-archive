@@ -60,13 +60,13 @@ export function AttachmentCard({ item, ask, disabled }: {
       pending = true;
       clearTimeout(timer);
       try {
-        const { document } = await api<{ document: { status: DocumentStatus; canReview: boolean; published:boolean } }>('/api/documents/' + item.id);
+        const { document } = await api<{ document: { status: DocumentStatus; canReview: boolean; published:boolean; indexDelayed?:boolean } }>('/api/documents/' + item.id);
         if (stopped) return;
         setCanReview(document.canReview);
         setPublished(document.published);
         setStatus(document.status);
         setError(false);
-        if (document.status !== 'indexed' && document.status !== 'failed') {
+        if (!document.indexDelayed && document.status !== 'indexed' && document.status !== 'failed') {
           timer = setTimeout(refresh, document.status === 'pending_review' ? 20000 : 4000);
         }
       } catch {

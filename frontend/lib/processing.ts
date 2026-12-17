@@ -1,5 +1,5 @@
 import { GetObjectCommand } from "@aws-sdk/client-s3";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import { aiService } from "./ai-service";
 import { db } from "./db";
@@ -23,6 +23,7 @@ export async function startProcessing(documentId: string, fileName: string, data
         "x-file-name": encodeURIComponent(fileName),
       },
     });
+    return true;
   } catch (error) {
     await db
       .update(documents)
@@ -30,7 +31,8 @@ export async function startProcessing(documentId: string, fileName: string, data
         status: "failed",
         processingError: error instanceof Error ? error.message : "Processing could not start.",
       })
-      .where(eq(documents.id, documentId));
+      .where(and(eq(documents.id, documentId),inArray(documents.status,["uploaded","processing"])));
+    return false;
   }
 }
 

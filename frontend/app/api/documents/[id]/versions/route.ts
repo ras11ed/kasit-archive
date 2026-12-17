@@ -5,7 +5,7 @@ import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { sql } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth';
-import { scope, UUID } from '@/lib/access';
+import { workflowScope, UUID } from '@/lib/access';
 import { db } from '@/lib/db';
 import { aiConfigured, aiService, aiUnavailable } from '@/lib/ai-service';
 import { SUPPORTED_EXTENSIONS, startProcessing } from '@/lib/processing';
@@ -18,7 +18,7 @@ export async function POST(request: Request, ctx: RouteContext<'/api/documents/[
   if (!aiConfigured) return NextResponse.json({error:aiUnavailable},{status:503});
   const conflict = () => NextResponse.json({error:'تأكد من صلاحياتك ومن عدم وجود إصدار أحدث.'},{status:409});
   if (!UUID.test(id)) return conflict();
-  const eligible = sql`select document_id from ${scope(user)}
+  const eligible = sql`select document_id from ${workflowScope(user)} allowed
     where document_id=${id}::uuid and published and can_revise`;
   if (!(await db.execute(eligible)).rows.length) return conflict();
 
