@@ -8,12 +8,15 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test results-store.test.mts analytics/*.test.mts && tsx rag/test-chunks.ts",
-    "setup:rag": "node --env-file=../.env --import tsx rag/setup-rag.ts",
+    "test": "tsx --test results-store.test.mts analytics/*.test.mts rag/*.test.mts && tsx rag/test-chunks.ts",
+    "setup:rag": "node --env-file-if-exists=../.env --import tsx rag/setup-rag.ts",
+    "embeddings:backfill": "node --env-file-if-exists=../.env --import tsx rag/backfill.ts",
     "serve": "node --env-file=../.env --import tsx server.ts",
     "dev": "node --env-file=../.env --watch-path=server.ts --watch-path=rag --watch-path=processing/src --import tsx server.ts"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-pgvector": "^0.1.3",
     "@types/node": "^26.6.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

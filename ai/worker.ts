@@ -21,6 +21,8 @@ import { exportIndexDocument } from "./processing/src/export-index-document-cli.
 import { parseReviewableDocument, reviewRequestSchema } from "./processing/src/document-schemas.ts";
 import { fileProcessingOptionsFromEnvironment, type PdfOcrMode } from "./processing/src/process-file-cli.ts";
 import { indexDocument, runAgent } from "./rag/index.ts";
+import { embeddingProvider } from "./rag/embeddings.ts";
+import { fillDocumentVectors } from "./rag/embedding-store.ts";
 import type { IndexDocumentInput } from "./rag/types.ts";
 import { answerFromStatistics } from "./analytics/agent.ts";
 import { loadRecords, readMetricRecords, saveRecords } from "./analytics/records-store.ts";
@@ -90,10 +92,15 @@ async function setStatus(documentId: string, status: string, error: string | nul
 }
 
 async function indexAccepted(documentId: string, input: IndexDocumentInput) {
+  if (documentId !== input.documentId) throw new Error("Index document ID mismatch.");
   await setStatus(documentId, "indexing");
 
   const [existing] = await sql`SELECT 1 FROM rag_documents WHERE id = ${documentId}::uuid`;
-  if (!existing) await indexDocument(input);
+  if (existing) {
+    await fillDocumentVectors(sql, documentId, embeddingProvider(), { indexingJob: true });
+  } else {
+    await indexDocument(input);
+  }
   await indexStatistics(documentId);
 
   await setStatus(documentId, "indexed");
