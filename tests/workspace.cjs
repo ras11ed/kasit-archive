@@ -16,18 +16,51 @@ const frontendRequire = require("node:module").createRequire(
     peer = randomUUID(),
     p = randomUUID(),
     doc = randomUUID();
+  const baseHash = "a".repeat(64);
+  const operation = {
+    unitId: "x",
+    version: null,
+    baseHash,
+    expectedDraftHash: baseHash,
+    action: {
+      kind: "cell",
+      tableId: "x:table-1",
+      rowNumber: 1,
+      columnNumber: 1,
+      text: "abc",
+    },
+  };
+  const processed = [];
   const stub = {
     "next/server": { NextResponse: Response, connection: async () => {} },
     "@/lib/auth": { requireUser: async () => ({ user: actor }) },
     "@/lib/db": { db },
     "@/lib/storage/r2": { r2: { send: async () => {} } },
     "@/lib/processing": {
-      SUPPORTED_EXTENSIONS: [".pdf"],
-      startProcessing: async () => {},
+      SUPPORTED_EXTENSIONS: [".pdf", ".png"],
+      startProcessing: async (...args) => {
+        processed.push(args[3]);
+      },
     },
     "@/lib/ai-service": {
       aiConfigured: true,
       aiService: async (path, options) => {
+        if (path.endsWith("/tables"))
+          return {
+            content: options.json.action.text,
+            draftHash: "b".repeat(64),
+          };
+        if (path.endsWith("/review") && !options)
+          return {
+            units: [
+              {
+                unitId: "x",
+                editable: true,
+                content: "new",
+                draftHash: baseHash,
+              },
+            ],
+          };
         if (path === "/ask")
           return {
             status: "answered",
@@ -184,7 +217,18 @@ const frontendRequire = require("node:module").createRequire(
     assert.equal((await call("workspace")).items.length, 3);
     const link = { action: "link", id: item, documentId: doc };
     await call("workspace", link, 409);
-    await call(R, { x: "saved" }, 200, doc, "", "PATCH");
+    const savedDraft = await call(R, operation, 200, doc, "", "PATCH");
+    assert.equal((await call(R)).edits.x, "abc");
+    await call(R, operation, 409, doc, "", "PATCH");
+    await call(R, { version: null, units: [] }, 409);
+    await call(
+      R,
+      {
+        version: savedDraft.version,
+        units: [{ unitId: "x", baseHash, content: "different" }],
+      },
+      409,
+    );
     const task = (
       await call("workspace", {
         ...create,
@@ -207,7 +251,15 @@ const frontendRequire = require("node:module").createRequire(
         .canReview,
       true,
     );
-    await call(R, { units: [{ unitId: "x", content: "abc" }] }, 202);
+    await call(
+      R,
+      {
+        version: savedDraft.version,
+        units: [{ unitId: "x", baseHash, content: "abc" }],
+      },
+      202,
+    );
+    await call(R, operation, 409, doc, "", "PATCH");
     await pg.query("update documents set status='indexed' where id=$1", [doc]);
     assert.equal((await call(D)).document.published, true);
     await call("workspace", link);
@@ -227,7 +279,12 @@ const frontendRequire = require("node:module").createRequire(
       (await call(chat, { message: "test" })).sources[0].documentId,
       doc,
     );
-    await call(R, { units: [{ unitId: "x", content: "new" }] }, 202, v);
+    await call(
+      R,
+      { version: null, units: [{ unitId: "x", content: "new", baseHash }] },
+      202,
+      v,
+    );
     await pg.query("update documents set status='indexed' where id=$1", [v]);
     assert.equal(
       (await call(chat, { message: "test" })).sources[0].documentId,
@@ -308,17 +365,32 @@ const frontendRequire = require("node:module").createRequire(
       "file",
       new File(["new"], "v3.pdf", { type: "application/pdf" }),
     );
+    file.set("pdfMode", "all_pages");
     const third = (await call(V, file, 201, v)).id;
     assert.equal((await call(D, null, 200, third)).document.versions.length, 3);
     assert.equal(
       (await call(chat, { message: "test" })).sources[0].documentId,
       v,
     );
+    assert.equal(processed.at(-1), "all_pages");
+    file.delete("pdfMode");
     file.append("programId", p);
     file.set("file", new File(["unique"], "exam.pdf"));
     file.set("year", "2026-2027");
     await call("documents/upload", file, 201);
     await call("documents/upload", file, 409);
+    assert.equal(processed.at(-1), undefined);
+    for (const mode of ["missing_text", "native_only", "all_pages"]) {
+      file.set("pdfMode", mode);
+      file.set("file", new File([mode], "test.PDF"));
+      await call("documents/upload", file, 201);
+      assert.equal(processed.at(-1), mode);
+    }
+    file.set("pdfMode", "bad");
+    await call("documents/upload", file, 400);
+    file.set("file", new File(["image"], "test.png"));
+    await call("documents/upload", file, 201);
+    assert.equal(processed.at(-1), undefined);
     file.set("year", "2026-2030");
     await call("documents/upload", file, 400);
     await pg.query(

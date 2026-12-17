@@ -13,12 +13,13 @@ export const SUPPORTED_EXTENSIONS = [
 ];
 
 /** Hands the file to the AI service, which processes it in the background. */
-export async function startProcessing(documentId: string, fileName: string, data: Uint8Array) {
+export async function startProcessing(documentId: string, fileName: string, data: Uint8Array,pdfMode?:"native_only"|"missing_text"|"all_pages") {
   try {
     await aiService(`/documents/${documentId}/process`, {
       body: Buffer.from(data),
       headers: {
         "content-type": "application/octet-stream",
+        ...(pdfMode&&/\.pdf$/i.test(fileName)?{"x-pdf-ocr-mode":pdfMode}:{}),
         "x-file-name": encodeURIComponent(fileName),
       },
     });

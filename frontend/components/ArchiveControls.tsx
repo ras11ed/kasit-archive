@@ -1,5 +1,6 @@
 'use client';
 
+import {PdfOptions,isPdf,type PdfMode} from "./PdfMode";
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -38,6 +39,7 @@ export default function ArchiveControls({doc}:{doc:ArchiveDetails}) {
   const [reason,setReason] = useState('');
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
+  const [pdfMode,setPdfMode]=useState<PdfMode>("missing_text");
   const [file,setFile] = useState<File|null>(null);
 
   async function run(action:'withdraw'|'text'|'replace') {
@@ -55,7 +57,7 @@ export default function ArchiveControls({doc}:{doc:ArchiveDetails}) {
       }
       const form = new FormData();
       form.append('mode',action);
-      if (action==='replace' && file) form.append('file',file);
+      if (action==='replace' && file) {form.append('file',file);if(isPdf(file))form.append('pdfMode',pdfMode);}
       const {id}=await api<{id:string}>(`/api/documents/${doc.id}/versions`,{method:'POST',body:form});
       router.push(`/${action==='text'?'ocr-review':'document'}?docId=${id}`);
     } catch(e) {
@@ -87,8 +89,9 @@ export default function ArchiveControls({doc}:{doc:ArchiveDetails}) {
         <button className={secondary} disabled={busy} onClick={()=>run('text')}><FilePenLine size={16}/>{t('تعديل النص المعتمد','Edit approved text')}</button>
         <label className="block">{t('أو اختر ملفًا بديلًا','Or choose a replacement file')}
           <input type="file" disabled={busy} className="mt-2 block w-full text-xs file:me-2 file:rounded file:bg-blue-100 file:p-2 file:text-blue-800"
-            onChange={e=>setFile(e.target.files?.[0]??null)}/>
+            onChange={e=>{setFile(e.target.files?.[0]??null);setPdfMode('missing_text')}}/>
         </label>
+        {file&&isPdf(file)&&<PdfOptions value={pdfMode} onChange={setPdfMode} disabled={busy}/>}
         <button className={secondary} disabled={busy||!file} onClick={()=>run('replace')}><Upload size={16}/>{t('رفع كإصدار جديد','Upload new version')}</button>
       </details>}
     </Card>

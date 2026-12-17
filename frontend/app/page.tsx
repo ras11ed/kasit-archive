@@ -57,5 +57,5 @@ async function HomeContent() {
     return <LandingView />;
   }
 
-  redirect("/overview");
+  redirect("/dashboard");
 }

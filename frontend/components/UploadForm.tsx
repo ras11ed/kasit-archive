@@ -1,5 +1,6 @@
 "use client";
 
+import {PdfOptions,isPdf,type PdfMode} from "./PdfMode";
 import { suggestions } from "@/lib/workspace";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -48,6 +49,7 @@ export default function UploadForm({
   const [programs, setPrograms] = useState<Program[] | null>(null);
   const [departmentId, setDepartmentId] = useState("");
   const [programId, setProgramId] = useState("");
+  const [pdfMode,setPdfMode]=useState<PdfMode>("missing_text");
   const [files, setFiles] = useState<File[]>(initialFile ? [initialFile] : []);
   const file = files[0];
   const [results, setResults] = useState<
@@ -65,7 +67,7 @@ export default function UploadForm({
       setError(t("تجاوزت عدد الملفات المسموح.", "Too many files."));
       return;
     }
-    setFiles(selected);
+    setFiles(selected);setPdfMode("missing_text");
     setError("");
     setDuplicate(false);
     setResults({});
@@ -134,6 +136,7 @@ export default function UploadForm({
         const form = new FormData();
         for (const [key, value] of Object.entries(fields))
           form.append(key, value);
+        if(isPdf(file))form.append("pdfMode",pdfMode);
         if (duplicate) form.append("allowDuplicate", "yes");
         form.append("file", file);
         if (whole) form.append("departmentId", departmentId);
@@ -378,6 +381,7 @@ export default function UploadForm({
       {uploading && (
         <progress className="w-full" value={current} max={files.length} />
       )}
+      {files.some(isPdf)&&<PdfOptions value={pdfMode} onChange={setPdfMode} disabled={uploading}/>}
       <button
         type="submit"
         disabled={

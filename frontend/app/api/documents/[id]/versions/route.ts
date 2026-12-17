@@ -1,4 +1,4 @@
-import {mimeFor} from '@/lib/file-info';
+import {pdfSelection,mimeFor} from '@/lib/file-info';
 import {createHash} from 'crypto';
 import { randomUUID } from 'node:crypto';
 import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
@@ -31,6 +31,8 @@ export async function POST(request: Request, ctx: RouteContext<'/api/documents/[
   }
   const next = randomUUID();
   const input = file instanceof File ? file : null;
+  const pdf=pdfSelection(form,input?.name??'');
+  if(!pdf.success)return NextResponse.json({error:"Invalid PDF mode"},{status:400});
   const key = input ? `documents/${id}/${next}.${input.name.split('.').pop()!.toLowerCase()}` : null;
   const data = input && Buffer.from(await input.arrayBuffer());
   const mime = input ? mimeFor(input.name) : null;
@@ -63,7 +65,7 @@ export async function POST(request: Request, ctx: RouteContext<'/api/documents/[
     if (key) await r2.send(new DeleteObjectCommand({Bucket:R2_BUCKET_NAME,Key:key}));
     return conflict();
   }
-  if (input && data) await startProcessing(next,input.name,data);
+  if (input && data) await startProcessing(next,input.name,data,pdf.data);
   else {
     try {
       await aiService(`/documents/${next}/revision`,{json:{}});

@@ -183,6 +183,11 @@ function inspect(unit: ReviewableUnit, draftContent: string) {
   return tables;
 }
 
+/** Use the same parsed boundaries for single-table reset and surrounding text. */
+export function reviewTableRanges(unit: ReviewableUnit, draft: string) {
+  return inspect(unit, draft).map(({ table, sourceRange }) => ({ tableId: table.tableId, sourceRange }));
+}
+
 /** Read a grid without modifying baseline content, draft content or suggestions. */
 export function readReviewTables(unit: ReviewableUnit, draftContent = unit.content) {
   return {

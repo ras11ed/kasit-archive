@@ -28,3 +28,4 @@ const types: Record<string, string> = {
 };
 export const mimeFor = (name: string) =>
   types[name.split(".").pop()!.toLowerCase()] ?? "application/octet-stream";
+export function pdfSelection(form:FormData,name:string){return z.enum(["missing_text","native_only","all_pages"]).optional().safeParse(/\.pdf$/i.test(name)?form.get("pdfMode")??undefined:undefined)}

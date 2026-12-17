@@ -6,11 +6,14 @@
 //   uploaded → processing → pending_review → indexing → indexed, or failed at any step.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { neon } from "@neondatabase/serverless";
 
+import { visualReview } from "./processing/src/visual-review.ts";
+import { contentHash } from "./processing/src/reviewable-document.ts";
+import { validateReviewedTables } from "./processing/src/validate-reviewed-tables.ts";
 import { processAndSaveFile } from "./processing/src/process-and-save.ts";
 import { forkReview } from "./processing/src/revision.ts";
 import { completeStoredReview } from "./processing/src/accept-document-cli.ts";
@@ -147,7 +150,7 @@ async function loadReview(documentId: string) {
 // ---------------------------------------------------------------------------
 // Handlers
 
-async function processDocument(documentId: string, fileName: string, data: Uint8Array) {
+async function processDocument(documentId: string, fileName: string, data: Uint8Array, mode:PdfOcrMode) {
   await enqueue(documentId, async () => {
     await setStatus(documentId, "processing");
 
@@ -164,7 +167,7 @@ async function processDocument(documentId: string, fileName: string, data: Uint8
 
     const result = await processAndSaveFile(
       { documentId, fileName, data },
-      fileProcessingOptionsFromEnvironment(OCR_MODE),
+      fileProcessingOptionsFromEnvironment(mode),
       root
     );
 
@@ -191,6 +194,7 @@ async function getReview(documentId: string) {
   const units = await Promise.all(
     document.units.map(async (unit) => {
       const editable = request?.status === "open" && unit.reviewStatus === "pending_review" && unit.reviewFile;
+      const content=editable?await readFile(resolve(folder,unit.reviewFile!),"utf8"):(accepted.get(unit.unitId)??unit.content);
       return {
         unitId: unit.unitId,
         reference: unit.reference,
@@ -198,9 +202,7 @@ async function getReview(documentId: string) {
         score: unit.score,
         reasons: unit.reasons,
         editable: Boolean(editable),
-        content: editable
-          ? await readFile(resolve(folder, unit.reviewFile!), "utf8")
-          : (accepted.get(unit.unitId) ?? unit.content),
+        content, draftHash:contentHash(content),sourceContentHash:unit.sourceContentHash,
       };
     })
   );
@@ -216,7 +218,7 @@ async function getReview(documentId: string) {
 async function submitReview(documentId: string, body: unknown) {
   const input = body as { reviewerName?: unknown; units?: unknown };
   const reviewerName = typeof input?.reviewerName === "string" ? input.reviewerName.trim() : "";
-  const units = Array.isArray(input?.units) ? (input.units as { unitId: string; content: string }[]) : null;
+  const units = Array.isArray(input?.units) ? (input.units as { unitId: string; content: string; baseHash:string }[]) : null;
 
   if (!reviewerName || !units) throw new HttpError(400, "reviewerName and units are required.");
   if (active.has(documentId)) throw new HttpError(409, "This document is already being processed.");
@@ -224,18 +226,27 @@ async function submitReview(documentId: string, body: unknown) {
   const { folder, document, request } = await loadReview(documentId);
   if (request?.status !== "open") throw new HttpError(409, "This document has no open review.");
 
-  for (const { unitId, content } of units) {
+  const pending=document.units.filter(u=>u.reviewStatus==="pending_review"&&u.reviewFile);
+  if(pending.length!==units.length||new Set(units.map(u=>u.unitId)).size!==units.length)throw new HttpError(400,"Review every pending unit exactly once.");
+  const writes=[];
+  for (const { unitId, content, baseHash } of units) {
     const unit = document.units.find((u) => u.unitId === unitId);
     if (!unit || unit.reviewStatus !== "pending_review" || !unit.reviewFile) {
       throw new HttpError(400, `Unit ${unitId} is not under review.`);
     }
-    await writeFile(resolve(folder, unit.reviewFile), content, "utf8");
+    const path=resolve(folder,unit.reviewFile);
+    const previous=await readFile(path,"utf8");
+    if(contentHash(previous)!==baseHash)throw new HttpError(409,"Draft changed. Reload before approving.");
+    try{validateReviewedTables(unit,content)}catch(e){throw new HttpError(422,e instanceof Error?e.message:"Invalid table")}
+    writes.push({path,previous,content});
   }
 
   let completed;
   try {
+    for(const w of writes)await writeFile(w.path,w.content,"utf8");
     completed = await completeStoredReview(folder, { reviewerName });
   } catch (error) {
+    for(const w of writes)await writeFile(w.path,w.previous,"utf8");
     // Validation of the corrected content (e.g. malformed table cells) — the reviewer can fix and resubmit.
     throw new HttpError(422, error instanceof Error ? error.message : "Review could not be accepted.");
   }
@@ -344,7 +355,7 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     return send(response, 200, await ask(JSON.parse((await readBody(request, 1 << 20)).toString())));
   }
 
-  const match = pathname.match(/^\/documents\/([^/]+)\/(process|review|revision)$/);
+  const match = pathname.match(/^\/documents\/([^/]+)\/(process|review|revision|tables)$/);
   if (!match || !UUID.test(match[1])) throw new HttpError(404, "Not found.");
   const [, documentId, action] = match;
 
@@ -367,10 +378,33 @@ async function route(request: IncomingMessage, response: ServerResponse) {
   if (action === "process" && method === "POST") {
     const fileName = decodeURIComponent(String(request.headers["x-file-name"] ?? ""));
     if (!fileName) throw new HttpError(400, "x-file-name header is required.");
-    const maxBytes = fileProcessingOptionsFromEnvironment(OCR_MODE).limits.maxFileBytes;
+    const mode=/\.pdf$/i.test(fileName)?request.headers["x-pdf-ocr-mode"]??OCR_MODE:OCR_MODE;
+    if(mode!=="native_only"&&mode!=="missing_text"&&mode!=="all_pages")throw new HttpError(400,"Invalid PDF mode");
+    const maxBytes = fileProcessingOptionsFromEnvironment(mode).limits.maxFileBytes;
     const data = await readBody(request, maxBytes);
-    await processDocument(documentId, fileName, new Uint8Array(data));
+    await processDocument(documentId, fileName, new Uint8Array(data),mode);
     return send(response, 202, { ok: true });
+  }
+
+  if(action==="tables"&&method==="POST"){
+    const input=JSON.parse((await readBody(request,12<<20)).toString());
+    const {folder,document,request:review}=await loadReview(documentId);
+    const unit=document.units.find(u=>u.unitId===input.unitId);
+    if(review?.status!=="open"||!unit?.reviewFile||unit.reviewStatus!=="pending_review")throw new HttpError(409,"Unit not open for review.");
+    const base=await readFile(resolve(folder,unit.reviewFile),"utf8");
+    if(contentHash(base)!==input.baseHash)throw new HttpError(409,"Review changed. Reload.");
+    try{
+      const draft=input.draft??base;
+      // Bind undo snapshots to this reviewer, document, unit and extraction.
+      const sign=(hash:string)=>createHmac("sha256",TOKEN).update(JSON.stringify([documentId,input.reviewerId,unit.unitId,input.baseHash,hash])).digest("hex");
+      if(input.action?.kind==="history" && (typeof input.action.content!=="string" ||
+        input.action.signature!==sign(contentHash(input.action.content))))throw Error("Invalid undo snapshot.");
+      const view=visualReview(unit,draft,input.expectedDraftHash??contentHash(draft),input.action);
+      return send(response,200,{...view,signature:sign(view.draftHash)});
+    }catch(e){
+      const message=e instanceof Error?e.message:"Invalid operation";
+      throw new HttpError(message.startsWith("Draft changed")?409:422,message.startsWith("[")?"Unsupported table operation.":message);
+    }
   }
 
   if (action === "review" && method === "GET") return send(response, 200, await getReview(documentId));

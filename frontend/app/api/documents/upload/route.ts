@@ -1,4 +1,4 @@
-import {mimeFor,metadataSchema} from '@/lib/file-info';
+import {pdfSelection,mimeFor,metadataSchema} from '@/lib/file-info';
 
 import { NextResponse } from "next/server";
 import {
@@ -110,6 +110,8 @@ export async function POST(request: Request) {
       );
     }
 
+    const pdf=pdfSelection(formData,file.name);
+    if(!pdf.success)return NextResponse.json({error:"Invalid PDF mode"},{status:400});
     // 8. Generate unique storage key
 
     storageKey = `documents/${target}/${randomUUID()}${extension}`;
@@ -165,7 +167,7 @@ export async function POST(request: Request) {
     const storagePath = storageKey;
     documentId = null;
     storageKey = null;
-    await startProcessing(uploadedId, file.name, fileBuffer);
+    await startProcessing(uploadedId, file.name, fileBuffer,pdf.data);
 
     // 13. Return success
     return NextResponse.json(
