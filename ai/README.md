@@ -3,7 +3,8 @@
 Run these commands from `ai/` with Node.js installed:
 
 ```powershell
-npm install
+npm ci
+npm ci --prefix processing
 npm run typecheck
 npm test
 ```
@@ -24,15 +25,60 @@ Before first database setup, enable pgvector in the intended Neon database:
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-Then run `npm run setup:rag`. This writes the two RAG tables to the configured
-database and verifies VECTOR(384). Existing tables require compatible columns.
-Document IDs are UUIDs supplied by the backend. Reindexing an existing ID is
-currently rejected. Indexing is limited to 300 chunks per document.
+### Embedding providers
 
-Embeddings use `Xenova/multilingual-e5-small`, 384 dimensions, CPU q8,
-normalized mean pooling and query/passage prefixes. Initial model download needs
-internet access. Chunking uses 800 characters with 120-character overlap.
-Queries use cosine distance. No HNSW index is created by the setup script.
+Set `EMBEDDING_PROVIDER` in the AI worker environment. The selection applies to
+both indexing and search. Chat and OCR keep their own model settings.
+
+| Value | Model | Column on rag_chunks | Processing |
+| --- | --- | --- | --- |
+| `e5` (default) | `Xenova/multilingual-e5-small` | `embedding vector(384)` | Local CPU q8 after initial download. Normalized mean pooling and query/passage prefixes. |
+| `mistral` | `mistral-embed` | `embedding_mistral vector(1024)` | Sends approved chunk text and search queries to Mistral using the server's MISTRAL_API_KEY. Charges may apply. |
+
+Both providers use the same 800-character chunks, 120-character overlap,
+300-chunk document limit and cosine distance. Each new document gets vectors
+for the selected provider. The original model stays in `rag_documents.embedding_model`.
+Backfill adds missing vectors in the other column. The worker checks for
+missing vectors before searching the selected documents, including documents
+restored after a switch. An incomplete scope produces an explicit error.
+
+### Switch an existing archive
+
+Use Node 24 in `ai/`. Run the following on a test database first. Apply the
+archive migrations so that `archive_scope` exists. Confirm which database
+`DATABASE_URL` points to. Keep E5 active while preparing Mistral.
+
+1. Run `npm run setup:rag`. This changes the configured database in a transaction.
+   It preserves E5 vectors, adds the Mistral column and requires at least one
+   vector per chunk. It can lock the chunks table during validation.
+2. Preview with an authorized archive user's UUID. For a pilot, add
+   `--document DOCUMENT_UUID`. These commands are for trusted database
+   operators. The viewer ID scopes the job to current, published documents
+   visible to that user. Authentication is handled separately by the operator environment.
+
+```sh
+npm run embeddings:backfill -- --provider mistral --viewer USER_UUID
+```
+
+3. After reviewing the scope and confirming that external processing is permitted,
+   add `--apply` to the same command. This step sends missing chunks to Mistral
+   in batches of up to 16 and writes each completed document atomically. It
+   preserves chunk IDs, text, locations, approvals and analytics. It does not
+   rerun OCR. On interruption, preview again and resume. A request that timed
+   out may have been billed. Avoid running overlapping jobs.
+4. Check every intended program's coverage. Pause indexing briefly for a final
+   preview, including any new approvals or restorations. Once missing counts
+   are zero, set `EMBEDDING_PROVIDER=mistral` and restart the worker. Check an
+   Arabic query, an English query, citations and access scope before resuming.
+
+To revert, repeat the preview and apply steps with `--provider e5` while Mistral
+remains active. New Mistral-only chunks must fit E5's 512-token limit including
+the prefix. If a chunk exceeds it, leave the current provider active and resolve
+that document first. Switch back to `EMBEDDING_PROVIDER=e5` only after verifying
+coverage. No vector columns need to be deleted.
+
+### Chat
+
 The document agent uses up to two generation steps with Mistral Chat Completions.
 Each HTTP attempt has a 30-second timeout. Temporary server or transport failures
 are retried once. Billing, quota and authentication failures are returned directly.
@@ -72,7 +118,8 @@ Arithmetic and source construction are deterministic. The scope is provided by
 the server, independently of model arguments. Authentication and authorized
 record retrieval remain the backend's responsibility.
 
-Tests run on synthetic data without database or provider calls. They cover
+Tests use synthetic data, mocked model responses and an in-memory PostgreSQL
+database with pgvector. No live credentials are needed. They cover
 aggregation, missing values, duplicate cells, comparison, citations and scope.
 Only one real enrollment snapshot has been exercised locally. Year-comparison
 tests use synthetic records.

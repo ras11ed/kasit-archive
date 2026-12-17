@@ -1,17 +1,13 @@
 import "dotenv/config";
 import { neon } from "@neondatabase/serverless";
 
-import type {
-  IndexDocumentInput,
-  IndexDocumentResult,
-} from "./types";
+import type { IndexDocumentInput, IndexDocumentResult } from "./types";
 
 import { prepareChunks } from "./chunk-document";
-import { embedText, EMBEDDING_MODEL } from "./embeddings";
+import { embeddingProvider, embedTexts, modelFor } from "./embeddings";
+import { vectorColumn } from "./embedding-store";
 
-export async function indexDocument(
-  input: IndexDocumentInput
-): Promise<IndexDocumentResult> {
+export async function indexDocument(input: IndexDocumentInput): Promise<IndexDocumentResult> {
   const databaseUrl = process.env.DATABASE_URL;
 
   if (!databaseUrl) {
@@ -29,19 +25,19 @@ export async function indexDocument(
     throw new Error("الوثيقة تجاوزت 300 مقطع؛ قسّميها لأجزاء أصغر.");
   }
 
-  const prepared = [];
-
-  // نكمل توليد جميع المتجهات قبل الكتابة في قاعدة البيانات.
-  for (const chunk of chunks) {
-    const vector = await embedText(chunk.text, "document");
-
-    prepared.push({
-      ...chunk,
-      vector: JSON.stringify(vector),
-    });
-  }
-
+  // Finish all batches before opening the transaction. A failed batch leaves no partial index.
+  const provider = embeddingProvider();
   const sql = neon(databaseUrl);
+  const column = vectorColumn(sql, provider);
+  if (provider === "mistral") {
+    // Catch an unapplied schema migration before sending text to a paid provider.
+    await sql`SELECT embedding_mistral FROM rag_chunks LIMIT 0`;
+  }
+  const vectors = await embedTexts(
+    chunks.map((chunk) => chunk.text),
+    "document",
+    provider,
+  );
 
   await sql.transaction([
     sql`
@@ -54,34 +50,34 @@ export async function indexDocument(
       VALUES (
         ${input.documentId}::uuid,
         ${input.fileName},
-        ${EMBEDDING_MODEL},
+        ${modelFor(provider)},
         'indexed'
       )
     `,
 
-    ...prepared.map(
-      (chunk) => sql`
+    ...chunks.map(
+      (chunk, i) => sql`
         INSERT INTO rag_chunks (
           document_id,
           chunk_index,
           content,
           location,
-          embedding
+          ${column}
         )
         VALUES (
           ${input.documentId}::uuid,
           ${chunk.chunkIndex},
           ${chunk.text},
           ${chunk.location},
-          ${chunk.vector}::vector
+          ${JSON.stringify(vectors[i])}::vector
         )
-      `
+      `,
     ),
   ]);
 
   return {
     documentId: input.documentId,
     status: "indexed",
-    chunksCount: prepared.length,
+    chunksCount: chunks.length,
   };
 }

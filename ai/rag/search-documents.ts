@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { neon } from "@neondatabase/serverless";
-import { embedText, EMBEDDING_MODEL } from "./embeddings";
+import { embedText, embeddingProvider } from "./embeddings";
+import { knownIndex, vectorColumn } from "./embedding-store";
 
 export interface SearchHit {
   chunkId: string;
@@ -14,7 +15,7 @@ export interface SearchHit {
 export async function searchDocuments(
   question: string,
   documentIds: string[],
-  topK = 5
+  topK = 5,
 ): Promise<SearchHit[]> {
   // القائمة الفارغة لا تسمح بالبحث في أي وثيقة.
   if (documentIds.length === 0) return [];
@@ -33,15 +34,23 @@ export async function searchDocuments(
     throw new Error("DATABASE_URL غير موجود.");
   }
 
-  // نستخدم query للأسئلة، وpassage للوثائق.
-  const vector = await embedText(question, "query");
-  const vectorText = JSON.stringify(vector);
-
-  const allowedIds = JSON.stringify(
-    documentIds.map(id => id.toLowerCase())
-  );
-
   const sql = neon(databaseUrl);
+  const provider = embeddingProvider();
+  const column = vectorColumn(sql, provider);
+  // Fail before a paid query if a provider switch would silently omit part
+  // of the permitted archive, including a previously withdrawn document.
+  const [missing] = await sql`
+    SELECT 1 FROM unnest(${documentIds}::uuid[]) AS allowed(id)
+    LEFT JOIN rag_documents d ON d.id = allowed.id AND ${knownIndex(sql)}
+    LEFT JOIN rag_chunks c ON c.document_id = d.id
+    WHERE c.${column} IS NULL LIMIT 1
+  `;
+  if (missing) {
+    throw new Error(
+      "فهرس البحث غير مكتمل للوثائق المحددة. Search index incomplete for the selected documents.",
+    );
+  }
+  const vectorText = JSON.stringify(await embedText(question, "query", provider));
 
   const rows = await sql`
     SELECT
@@ -50,19 +59,16 @@ export async function searchDocuments(
       d.file_name AS "fileName",
       c.location,
       c.content AS text,
-      1 - (c.embedding <=> ${vectorText}::vector) AS score
+      1 - (c.${column} <=> ${vectorText}::vector) AS score
     FROM rag_chunks c
     JOIN rag_documents d ON d.id = c.document_id
-    WHERE d.status = 'indexed'
-      AND d.embedding_model = ${EMBEDDING_MODEL}
-      AND d.id::text IN (
-        SELECT jsonb_array_elements_text(${allowedIds}::jsonb)
-      )
-    ORDER BY c.embedding <=> ${vectorText}::vector
+    WHERE ${knownIndex(sql)}
+      AND d.id = ANY(${documentIds}::uuid[]) AND c.${column} IS NOT NULL
+    ORDER BY c.${column} <=> ${vectorText}::vector
     LIMIT ${topK}
   `;
 
-  return rows.map(row => ({
+  return rows.map((row) => ({
     chunkId: String(row.chunkId),
     documentId: String(row.documentId),
     fileName: String(row.fileName),
