@@ -257,7 +257,7 @@ export default function KasitArchiveAssistant() {
           <div ref={endRef} />
         </div>
       </div>
-      <div className="mx-auto w-full max-w-3xl px-4 pb-3 pt-2">
+      <div className="mx-auto w-full max-w-3xl px-4 pb-3 pt-2 max-lg:pb-14">
         {(warning || scopeError) && <p role="alert" className="mb-2 text-sm text-amber-700 dark:text-amber-400">{warning || t('تعذّر تحميل قائمة المستندات. حدّث الصفحة للمحاولة مجددًا.', 'Could not load document list. Refresh to retry.')}</p>}
         <form onSubmit={e => { e.preventDefault(); send(); }}
           className="rounded-3xl border border-slate-200 bg-white p-3 shadow-[0_8px_36px_#102f4b12] focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-900">

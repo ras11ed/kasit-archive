@@ -77,7 +77,7 @@ export default function LandingView() {
               {t("تفعيل حساب جديد", "Activate a new account")}
             </a>
           </div>
-          <footer className="flex items-center gap-2 text-xs leading-6 text-slate-500 dark:text-slate-400">
+          <footer className="flex items-center gap-2 pb-9 text-xs leading-6 text-slate-500 dark:text-slate-400">
             <LockKeyhole size={15} />
             {t(
               "الدخول مخصّص لأصحاب الحسابات المخوّلة.",
