@@ -17,10 +17,13 @@ export async function aiService<T = unknown>(
   let response: Response;
 
   try {
-    response = await fetch(new URL(path, env.AI_SERVICE_URL), {
+    // Local chat testing must not redirect uploads or indexing away from their storage.
+    const localChat = path === "/ask" && env.APP_BASE_URL === "http://localhost:3000" &&
+      process.env.FIKR_LOCAL_CHAT === "1";
+    response = await fetch(new URL(path, localChat ? "http://127.0.0.1:4100" : env.AI_SERVICE_URL), {
       method: init.method ?? (init.body || init.json !== undefined ? "POST" : "GET"),
       headers: {
-        "x-service-token": env.AI_SERVICE_TOKEN,
+        "x-service-token": localChat ? (process.env.FIKR_LOCAL_TOKEN || "") : env.AI_SERVICE_TOKEN,
         ...(init.json !== undefined ? { "content-type": "application/json" } : {}),
         ...init.headers,
       },

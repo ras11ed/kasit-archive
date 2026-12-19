@@ -14,6 +14,19 @@ interface AgentAnswer {
 
 // Answers a question from indexed documents the user can access (or one document if given).
 export async function POST(request: Request) {
+  try {
+    return await answer(request);
+  } catch (error) {
+    // Database connection failures can occur before dispatch or during the
+    // final permission check. Never return unverified data or replay a POST.
+    const cause = error instanceof Error ? error.cause : undefined;
+    if (!(cause instanceof Error) || cause.name !== "NeonDbError") throw error;
+    console.error("Chat database unavailable", cause.name);
+    return NextResponse.json({error:"Archive temporarily unavailable."}, {status:503});
+  }
+}
+
+async function answer(request: Request) {
   const { user, error } = await requireUser();
   if (error) return error;
 

@@ -1,7 +1,7 @@
 import { NextResponse, connection } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { requireUser } from '@/lib/auth';
-import { workflowScope, UUID } from '@/lib/access';
+import { scope, workflowScope, UUID } from '@/lib/access';
 import { db } from '@/lib/db';
 
 export async function GET(request: Request) {
@@ -13,6 +13,21 @@ export async function GET(request: Request) {
   const programId = params.get('programId');
   const view = params.get('view');
   if (programId && !UUID.test(programId)) return NextResponse.json({ error: 'Invalid program ID.' }, { status: 400 });
+
+  // The chat selector only needs visible indexed titles, never review or uploader data.
+  if (view === 'picker' && status === 'indexed') {
+    const rows = await db.execute(sql`
+      select d.id,d.file_name as "fileName",d.status
+      from documents d
+      where d.status='indexed' and exists (
+        select 1 from ${scope(user)} a
+        where a.document_id=d.id and a.published and not a.withdrawn
+        ${programId ? sql`and a.program_id=${programId}::uuid` : sql.empty()}
+      )
+      order by d.created_at desc,d.id
+    `);
+    return NextResponse.json({ documents: rows.rows });
+  }
 
   const rows = await db.execute(sql`
     select d.id,d.metadata, d.file_name as "fileName", d.file_type as "fileType", d.file_size::float8 as "fileSize",

@@ -1,5 +1,6 @@
 import { createMistralSession } from './mistral-request';
 import "dotenv/config";
+import { ask } from "./ask";
 import type {
   AskInput,
   AskResult,
@@ -223,7 +224,7 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
 
     const candidate = data.candidates?.[0];
 
-    if (candidate?.finishReason !== "STOP") {
+    if (candidate?.finishReason !== "STOP" && candidate?.finishReason !== "INVALID_TOOL") {
       throw new Error("لم تكتمل خطوة الوكيل.");
     }
 
@@ -243,7 +244,10 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
       calls.length !== 1 ||
       !allowedFunctions.includes(calls[0].name)
     ) {
-      throw new Error("الوكيل لم يرجع طلب أداة واحدًا مسموحًا.");
+      // Never run an unrequested tool or trust free text. Fall back to the
+      // citation-checked JSON path with the original authorized scope.
+      const result = await ask(input);
+      return { ...result, steps: [...steps, "بحث مباشر مع التحقق من المراجع"] };
     }
 
     const call = calls[0];

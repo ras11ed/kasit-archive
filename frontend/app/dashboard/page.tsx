@@ -1,10 +1,11 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState, useRef } from 'react';
+import FikrMark from '@/components/FikrMark';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
-  Sparkles, ClipboardCheck, FileCheck2, ArrowDownWideNarrow, ChevronDown, ChevronRight, Files, Folder, FolderOpen, FolderTree,
+  UserRound, ArrowRight, ClipboardCheck, FileCheck2, ArrowDownWideNarrow, ChevronDown, ChevronRight, Files, Folder, FolderOpen, FolderTree,
   HardDrive, LayoutGrid, List, Search, SlidersHorizontal, Star, UploadCloud, X, Trash2,
 } from 'lucide-react';
 import AppShell, { useApp, usePreference } from '@/components/AppShell';
@@ -49,6 +50,7 @@ function Dashboard() {
   const [sort, setSort] = useState('new');
   const [layout, setLayout] = usePreference<'list' | 'grid'>('kasit:layout', 'list');
   const grid = layout === 'grid';
+  const [collapsed, setCollapsed] = useState(false);
   const [tree, setTree] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [saved, save] = usePreference<string>('kasit:stars:' + me?.user.id, '');
@@ -81,18 +83,32 @@ function Dashboard() {
   const departmentName = (p: Program) => t(departmentNames[p.department] ?? p.departmentName, p.departmentName);
   const program = programs.find(p => p.id === folder);
   const department = departments.find(p => p.departmentId === (program?.departmentId ?? folder));
+  const personal = folder === 'personal';
+  const myFiles = documents?.filter(d => d.isMine) ?? [];
+  const personalLabel = t('ملفاتي', 'My files');
   const starred = folder === 'starred';
   const root = t('مكتبة المستندات', 'Document library');
   const favorites = t('المفضلة', 'Starred');
-  const title = starred ? favorites : program?.name ?? (department ? departmentName(department) : root);
+  const title = personal ? personalLabel : starred ? favorites : program?.name ?? (department ? departmentName(department) : root);
   const all = documents ?? [];
   const mine=all.filter(d=>d.canReview&&d.isMine&&d.status==="pending_review");
   const filesUnder = (children: Program[]) => all.filter(d => children.some(p => d.programIds.includes(p.id)));
-  const scoped = starred ? all.filter(d => stars.includes(d.id)) : program ? filesUnder([program]) :
+  const scoped = personal ? myFiles : starred ? all.filter(d => stars.includes(d.id)) : program ? filesUnder([program]) :
     department ? filesUnder(programsOf(department.departmentId)) : all;
   const keyword = query.trim().toLowerCase();
   const [matches,setMatches]=useState<{q:string;ids:string[];failed?:boolean}>();
-  const [dates,showDates]=useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function focusSearch(e: KeyboardEvent) {
+      if (e.key !== '/' || e.ctrlKey || e.altKey || e.metaKey || e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]')) return;
+      if (!search.current?.getClientRects().length) return;
+      e.preventDefault();
+      search.current.focus();
+    }
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
   const [from,setFrom]=useState('');
   const [until,setUntil]=useState('');
   useEffect(()=>{
@@ -107,15 +123,24 @@ function Dashboard() {
   if (sort === 'name') visible.sort((a, b) => a.fileName.localeCompare(b.fileName, lang, { numeric: true }));
   if (sort === 'old') visible.reverse();
   if (sort === 'size') visible.sort((a, b) => b.fileSize - a.fileSize);
-  const folders = starred || program || keyword || filter !== 'all' ? [] : department
+  const folders = personal || from || until || starred || program || keyword || filter !== 'all' ? [] : department
     ? programsOf(department.departmentId).map(p => ({ id: p.id, name: p.name, children: [p] }))
     : departments.map(p => ({ id: p.departmentId, name: departmentName(p), children: programsOf(p.departmentId) }));
+
+  const searching = keyword.length >= 2 && keyword.length <= 180 && matches?.q !== keyword;
+  const activeFilters = [filter !== 'all', from, until].filter(Boolean).length;
+  function clearFilters() {
+    setFilter('all');
+    setFrom('');
+    setUntil('');
+  }
 
   function open(id = '', parent?: string) {
     if (id !== folder) window.history.pushState(null, '', id ? '/dashboard?folder=' + encodeURIComponent(id) : '/dashboard');
     setQuery('');
-    setFilter('all');setFrom('');setUntil('');showDates(false);
+    clearFilters();setFiltersOpen(false);
     setTree(false);
+    setCollapsed(false);
     if (parent) setExpanded(prev => ({ ...prev, [parent]: true }));
   }
 
@@ -129,9 +154,13 @@ function Dashboard() {
         <button className={nav + (!folder ? active : idle)} onClick={() => open()}>
           <Files size={18} />{root}<span className="ms-auto text-xs">{all.length}</span>
         </button>
+        <button className={nav + (personal ? active : idle)} onClick={() => open('personal')}>
+          <UserRound size={18} />{personalLabel}<span className="ms-auto text-xs">{myFiles.length}</span>
+        </button>
         <button className={nav + (starred ? active : idle)} onClick={() => open('starred')}>
           <Star size={18} />{favorites}
         </button>
+        <Link className={nav + idle} href="/quality"><ClipboardCheck size={18}/>{t('أدلة الجودة','Quality evidence')}</Link>
         {(isAdmin || me?.programs.some(p=>p.role==='department_head')) &&
           <Link className={nav + idle} href="/trash"><Trash2 size={18}/>{t('سلة المحذوفات','Trash')}</Link>}
         <h2 className={`mx-3 mt-6 mb-2 border-t border-slate-200 pt-5 font-bold dark:border-slate-800 ${muted}`}>{t('الأقسام الأكاديمية', 'Departments')}</h2>
@@ -158,28 +187,30 @@ function Dashboard() {
         })}
       </aside>
 
-      <section className={`min-h-[76vh] min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-slate-900 ${tree ? 'max-lg:hidden' : ''}`}>
-        {!folder && <div className="relative isolate mb-5 flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl bg-linear-to-r from-[#0c2565] via-blue-800 to-indigo-700 px-5 py-5 text-white sm:px-6">
-          <svg aria-hidden="true" className="pointer-events-none absolute inset-y-0 end-0 -z-10 h-full w-80 opacity-30" viewBox="0 0 320 120" fill="none" preserveAspectRatio="xMidYMid slice">{Array.from({length:14},(_,i)=><path key={i} stroke="#99dfff" strokeWidth=".8" d={`M-20 ${60+i*5} C70 ${-150+i*14} 180 ${270-i*8} 360 ${-24+i*5}`}/>)}</svg>
-          <Link href="/chat" className="flex min-w-0 flex-1 items-center gap-4">
-            <span className="grid size-12 shrink-0 place-items-center rounded-2xl border border-white/25 bg-white/10"><Sparkles size={26} className="text-cyan-100"/></span>
-            <div><strong className="text-xl font-black">{t('اسأل فِكر','Ask Fikr')}</strong>
-            <p className="mt-1 text-xs leading-6 text-blue-100 sm:text-sm">{t('ابحث في ملفاتك المعتمدة، أو اطلب تقريرًا عن الأدلة الناقصة.','Search approved files or request a missing evidence report.')}</p></div>
+      <section className={`min-h-[76vh] min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-slate-900 ${tree ? 'max-lg:hidden' : ''}`}>
+        {!folder && (
+          <Link href="/chat" className="fikr-welcome group relative isolate mb-3 sm:mb-5 flex items-center gap-3 overflow-hidden rounded-2xl p-4 text-white sm:gap-5 sm:px-6 sm:py-5">
+            <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-white shadow-lg sm:size-14 [&_svg]:size-10"><FikrMark small /></span>
+            <div className="min-w-0">
+              <strong className="text-lg font-black sm:text-xl">{t('اسأل فِكر','Ask Fikr')}</strong>
+              <p className="mt-1 text-xs leading-5 text-blue-50 sm:text-sm">{t('لخّص مستندًا أو ابحث عن إجابة مع مصادرها.','Summarize a document or find answers with sources.')}</p>
+            </div>
+            <span className="ms-auto flex shrink-0 items-center gap-2 rounded-xl bg-white p-2 text-sm font-extrabold text-blue-800 group-hover:bg-blue-50 sm:px-4 sm:py-3">
+              <span className="hidden sm:inline">{t('ابدأ محادثة','Start chat')}</span>
+              <ArrowRight size={18} className="rtl:rotate-180"/>
+            </span>
           </Link>
-          <div className="flex flex-wrap gap-2 text-xs font-extrabold sm:text-sm">
-            <Link href="/chat" className="rounded-xl bg-white px-4 py-2.5 text-blue-800 hover:bg-blue-50">{t('بدء محادثة','Start chat')}</Link>
-            <Link href="/quality" className="inline-flex items-center gap-2 rounded-xl border border-white/40 bg-blue-950/25 px-3 py-2.5 hover:bg-blue-950/50"><ClipboardCheck size={16}/>{t('أدلة الجودة','Quality evidence')}</Link>
-          </div>
-        </div>}
-        {!folder&&mine.length>0&&<Link href={'/ocr-review?docId='+mine[0].id} className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 hover:border-blue-400 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-200">
+        )}
+        {(!folder || personal)&&mine.length>0&&<Link href={'/ocr-review?docId='+mine[0].id} className="mb-3 flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-xs sm:mb-4 sm:px-4 sm:text-sm text-blue-800 hover:border-blue-400 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-200">
           <FileCheck2 size={19}/><strong>{t('ملفاتي بانتظار اعتمادي','My files awaiting approval')} ({mine.length})</strong>
-          <span className="ms-auto font-bold">{t('ابدأ المراجعة ←','Start review →')}</span>
+          <span className="ms-auto flex items-center gap-2 font-bold"><span className="hidden sm:inline">{t('ابدأ المراجعة','Start review')}</span><ArrowRight size={16} className="rtl:rotate-180"/></span>
         </Link>}
-        <div className="mb-5 flex flex-wrap items-center gap-3 border-b border-slate-100 pb-5 dark:border-slate-800">
+        <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3 sm:mb-5 sm:gap-3 sm:pb-5 dark:border-slate-800">
           <button className={control + ' lg:hidden'} onClick={() => setTree(true)}><FolderTree size={16} />{t('المجلدات', 'Folders')}</button>
-          <label className="order-last flex w-full items-center gap-3 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-500 focus-within:ring-2 focus-within:ring-blue-400 sm:order-none sm:max-w-2xl sm:flex-1 dark:bg-slate-800 dark:text-slate-300">
+          <label className="order-last flex w-full items-center gap-3 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-500 focus-within:ring-2 focus-within:ring-blue-400 sm:order-none sm:flex-1 dark:bg-slate-800 dark:text-slate-300">
             <Search size={18} />
-            <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder={t('الاسم أو المحتوى أو التصنيف…', 'Name, contents or metadata…')} aria-label={t('بحث', 'Search')} className="min-w-0 flex-1 bg-transparent text-slate-900 outline-none dark:text-white" />
+            <input ref={search} aria-keyshortcuts="/" type="search" value={query} maxLength={180} onChange={e => setQuery(e.target.value)} placeholder={t('ابحث بالاسم أو المحتوى أو التصنيف…', 'Name, contents or metadata…')} aria-label={t('بحث', 'Search')} className="min-w-0 flex-1 bg-transparent text-slate-900 outline-none dark:text-white" />
+            {!query && <kbd aria-hidden className="hidden rounded-md border border-slate-200 bg-white px-2 text-xs leading-5 lg:block dark:border-slate-600 dark:bg-slate-900">/</kbd>}
           </label>
           <Link href={department ? '/upload?folder=' + folder : '/upload'} className="ms-auto inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
             <UploadCloud size={18} />{t('رفع مستند', 'Upload')}
@@ -191,17 +222,13 @@ function Dashboard() {
           {program && department && <><button className="hover:text-blue-500" onClick={() => open(department.departmentId, department.departmentId)}>{departmentName(department)}</button><ChevronRight size={14} className="rtl:rotate-180" /></>}
           <bdi className="max-w-48 truncate">{title}</bdi>
         </nav>}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-extrabold tracking-tight"><bdi>{title}</bdi></h1>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:mb-5">
+          <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl"><bdi>{title}</bdi></h1>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={control+((dates||from||until)?" "+active:"")} aria-expanded={dates} onClick={()=>showDates(!dates)}>{t("التاريخ","Date")}{(from||until)?" •":""}</button>
-            <label className={control}>
-              <SlidersHorizontal size={15} />
-              <select aria-label={t('الحالة', 'Status')} value={filter} onChange={e => setFilter(e.target.value)} className="cursor-pointer bg-white dark:bg-slate-900">
-                <option value="all">{t('كل الحالات', 'All statuses')}</option>
-                {(Object.keys(STATUS) as DocumentStatus[]).map(s => <option key={s} value={s}>{STATUS[s][lang]} ({scoped.filter(d => d.status === s).length})</option>)}
-              </select>
-            </label>
+            <button className={control + (filtersOpen || activeFilters ? ' ' + active : '')} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+              <SlidersHorizontal size={15}/>{t('تصفية','Filters')}{activeFilters > 0 && ` (${activeFilters})`}
+            </button>
+            {!filtersOpen && activeFilters > 0 && <button onClick={clearFilters} className="text-xs font-bold text-blue-600 dark:text-blue-300">{t('مسح','Clear')}</button>}
             <label className={control}>
               <ArrowDownWideNarrow size={15} />
               <select aria-label={t('ترتيب', 'Sort')} value={sort} onChange={e => setSort(e.target.value)} className="cursor-pointer bg-white dark:bg-slate-900">
@@ -218,14 +245,33 @@ function Dashboard() {
             </div>
           </div>
         </div>
+        {filtersOpen && <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl bg-slate-50 p-3 text-xs font-bold dark:bg-slate-800/60">
+            <label className={control+' bg-white dark:bg-slate-900'}>
+              <SlidersHorizontal size={15} />
+              <select aria-label={t('الحالة', 'Status')} value={filter} onChange={e => setFilter(e.target.value)} className="cursor-pointer bg-white dark:bg-slate-900">
+                <option value="all">{t('كل الحالات', 'All statuses')}</option>
+                {(Object.keys(STATUS) as DocumentStatus[]).map(s => <option key={s} value={s}>{STATUS[s][lang]} ({scoped.filter(d => d.status === s).length})</option>)}
+              </select>
+            </label>
+
+          <label>{t('من','From')} <input className={control} type="date" max={until || undefined} value={from} onChange={e=>setFrom(e.target.value)}/></label>
+          <label>{t('إلى','To')} <input className={control} type="date" min={from || undefined} value={until} onChange={e=>setUntil(e.target.value)}/></label>
+          {activeFilters > 0 && <button className="text-blue-700 dark:text-blue-300" onClick={clearFilters}>{t('مسح الفلاتر','Clear filters')}</button>}
+          {from && until && from > until && <span role="alert" className="text-red-600 dark:text-red-300">{t('تاريخ البداية بعد النهاية','Start date is after end date')}</span>}
+        </div>}
         {error && <Notice>{error}</Notice>}
         {folders.length > 0 && <>
-          <h2 className="mb-3 text-sm font-bold">{t('المجلدات', 'Folders')} <span className={muted}>({folders.length})</span></h2>
-          <div className="mb-7 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+          <h2 className="mb-2 text-sm font-bold">
+            <button className="flex items-center gap-2 rounded-lg py-1 hover:text-blue-600" aria-expanded={!collapsed} aria-controls="library-folders" onClick={() => setCollapsed(!collapsed)}>
+              {collapsed ? <ChevronRight size={16} className="rtl:rotate-180" /> : <ChevronDown size={16} />}
+              {t('المجلدات', 'Folders')} <span className={muted}>({folders.length})</span>
+            </button>
+          </h2>
+          <div id="library-folders" className={collapsed ? 'hidden' : 'mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4'}>
             {folders.map((f, i) => {
               const count = filesUnder(f.children).length;
               return <button key={f.id} onClick={() => open(f.id, f.children[0].departmentId)}
-                className="group flex flex-col rounded-xl border border-slate-200 p-3 text-start transition-shadow hover:border-blue-300 hover:shadow-md sm:p-4 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-500">
+                className="group flex flex-col rounded-2xl border border-slate-200 bg-linear-to-br from-slate-50 to-white p-3 text-start transition motion-safe:hover:-translate-y-0.5 dark:from-slate-800 dark:to-slate-900 hover:border-blue-300 hover:shadow-md sm:p-4 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-100 dark:hover:border-blue-500">
                 <div className="mb-2 flex w-full items-start justify-between">
                   <FolderArt tone={tones[i % tones.length]} />
                   <ChevronRight size={16} className="text-slate-400 group-hover:text-blue-500 rtl:rotate-180" />
@@ -237,20 +283,15 @@ function Dashboard() {
           </div>
         </>}
         <div className="flex flex-wrap items-center gap-3 text-xs empty:hidden not-empty:mb-4">
-        {dates&&<>
-        <label>{t('من','From')} <input className={control} type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
-        <label>{t('إلى','To')} <input className={control} type="date" value={until} onChange={e=>setUntil(e.target.value)}/></label>
-        {(from||until)&&<button onClick={()=>{setFrom('');setUntil('')}}>{t('مسح التاريخ','Clear dates')}</button>}
-        </>}
         {keyword.length>=2&&keyword.length<=180&&<span role="status">{matches?.q!==keyword?t('بحث داخل الملفات…','Searching contents…'):matches.failed?t('تعذر البحث داخل النص','Content search failed'):t('يشمل النص المفهرس','Includes indexed text')}</span>}</div>
         <h2 className="mb-3 text-sm font-bold" aria-live="polite">{keyword ? t('نتائج البحث', 'Search results') : t('الملفات', 'Files')} <span className={muted}>({visible.length})</span></h2>
         {!documents && !error ? <div className="h-44 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" /> :
           visible.length ? <ArchiveFiles files={visible} grid={grid} stars={stars} toggle={toggle} /> :
           !error && <div className="flex flex-col items-center gap-3 py-12 text-center text-sm text-slate-500 dark:text-slate-400">
             <FolderOpen size={36} />
-            {keyword || from || until || filter !== 'all' ? <><p>{t('لا توجد ملفات مطابقة', 'No matching files')}</p>
+            {searching ? t('جارٍ البحث داخل المستندات…', 'Searching document contents…') : keyword || from || until || filter !== 'all' ? <><p>{t('لا توجد ملفات مطابقة', 'No matching files')}</p>
               <button className={control} onClick={() => open(folder)}>{t('مسح الفلاتر', 'Clear filters')}</button></> :
-              starred ? t('اضغط على النجمة بجانب أي ملف لإضافته هنا.', 'Star a file to save it here on this device.') :
+              personal ? t('ستظهر هنا الملفات التي ترفعها.', 'Files you upload will appear here.') : starred ? t('اضغط على النجمة بجانب أي ملف لإضافته هنا.', 'Star a file to save it here on this device.') :
               !programs.length ? t('تواصل مع المدير لإسنادك إلى برنامج.', 'Contact your administrator for program access.') : t('هذا المجلد فارغ', 'This folder is empty')}
           </div>}
       </section>

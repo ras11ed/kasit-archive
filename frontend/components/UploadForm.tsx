@@ -76,6 +76,7 @@ export default function UploadForm({
     setResults({});
     setFields(selected.length === 1 ? suggestions(selected[0].name) : {});
   }
+  const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
 
@@ -183,14 +184,27 @@ export default function UploadForm({
 
   return (
     <form
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!uploading && e.dataTransfer.types.includes("Files")) setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
       onDrop={(e) => {
         e.preventDefault();
+        setDragging(false);
         choose(e.dataTransfer.files);
       }}
       onSubmit={submit}
-      className="space-y-4"
+      className="relative space-y-4"
     >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-content-center justify-items-center gap-3 rounded-2xl border-2 border-dashed border-blue-500 bg-blue-50/95 p-4 text-center font-extrabold text-blue-800 dark:bg-slate-900/95 dark:text-blue-200">
+          <CloudUpload size={36} />
+          {t("أفلت هنا لاختيار الملفات", "Drop here to select files")}
+        </div>
+      )}
       {error && <Notice>{error}</Notice>}
 
       <label className="block">
@@ -274,7 +288,7 @@ export default function UploadForm({
         </Notice>
       )}
       {programs&&!available.length&&<Notice>{t("لا توجد تخصصات نشطة مسندة لك. تواصل مع المدير لتفعيل الرفع.","No active program assignments. Contact an administrator to enable uploads.")}</Notice>}
-      {allowed&&<p className="text-xs font-bold leading-6 text-blue-700 dark:text-blue-300">{t("بعد الاستخراج يمكنك مراجعة ملفك واعتماده بنفسك، دون انتظار موافقة رئيس القسم.","After extraction, you can review and approve your own upload without waiting for the department head.")}</p>}
+      {allowed&&<p className="text-xs font-bold leading-6 text-blue-700 dark:text-blue-300">{t("يمكنك مراجعة الملف واعتماده بنفسك بعد الاستخراج.","You can review and approve your file after extraction.")}</p>}
 
       <label className="block">
         <span className="mb-1 block text-xs font-bold text-slate-500">
@@ -307,7 +321,7 @@ export default function UploadForm({
               )}
             </strong>
             <span className="text-xs text-slate-500 dark:text-slate-300">
-              {t(
+              {initialFile ? t("ملف واحد في كل مرة", "One file at a time") : t(
                 "حتى ٢٠ ملفًا بنفس الوجهة والبيانات",
                 "Up to 20 files with the same destination and metadata",
               )}

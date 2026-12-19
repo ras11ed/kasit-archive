@@ -1,5 +1,7 @@
 'use client';
 
+import Mark from './FikrMark';
+import { ChartNoAxesCombined, FileUp, ScanText, BookOpenCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useApp } from './AppShell';
@@ -7,7 +9,7 @@ import {readinessIntent} from '@/lib/readiness';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import type { Attachment } from './ChatAttachment';
-import { api, type DocumentStatus } from './ui';
+import { api, ApiError, type DocumentStatus } from './ui';
 
 const Evidence = dynamic(()=>import('./Evidence'),{loading:()=> <div className="h-20 animate-pulse rounded-xl bg-blue-100 dark:bg-slate-800"/>});
 const RichContent = dynamic(() => import('./RichContent'));
@@ -46,18 +48,6 @@ function groupSources(sources: Source[]) {
   return [...groups.values()];
 }
 
-// A rosette of interlocking pages, shared by the welcome and reply views.
-function Mark({ small = false }: { small?: boolean }) {
-  return (
-    <svg aria-hidden viewBox="-50 -50 100 100" className={small ? 'size-8 shrink-0' : 'mx-auto size-20 drop-shadow-[0_8px_16px_#2563eb33]'}>
-      {Array.from({ length: 12 }, (_, i) => (
-        <path key={i} transform={`rotate(${i * 30})`} d="M0 -10 Q-29 -24 -9 -44 Q18 -35 0 -10Z"
-          fill={`hsl(${188 + i * 2} 90% 55% / .16)`} stroke={`hsl(${188 + i * 2} 90% 52%)`} strokeWidth="2.6" />
-      ))}
-      <path fill="#bc9148" d="M0 -10Q1 -1 10 0Q1 1 0 10Q-1 1 -10 0Q-1 -1 0 -10"/>
-    </svg>
-  );
-}
 
 type ArchiveDoc = { published?:boolean; id: string; fileName: string; status: DocumentStatus };
 
@@ -74,7 +64,7 @@ export default function KasitArchiveAssistant() {
   }
   const params = useSearchParams();
   const scope = params.get('docId') ?? '';
-  const initialScope = useRef(scope);
+  const [reload, setReload] = useState(0);
   const [docs, setDocs] = useState<ArchiveDoc[]>([]);
   const [scopeError, setScopeError] = useState(false);
   const [attachment, setAttachment] = useState<{ file?: File } | null>(null);
@@ -86,21 +76,31 @@ export default function KasitArchiveAssistant() {
 
   useEffect(() => {
     let active = true;
+    let timer: ReturnType<typeof setTimeout>;
     async function load() {
       const { documents } = await api<{ documents: ArchiveDoc[] }>('/api/documents?status=indexed&view=picker');
-      const id = initialScope.current;
+      const id = scope;
       if (id && !documents.some(d => d.id === id)) {
         const { document } = await api<{ document: ArchiveDoc }>('/api/documents/' + encodeURIComponent(id));
         if (document.status === 'indexed' && document.published) documents.unshift(document);
       }
       if (active) {
-        setDocs(prev => [...prev.filter(p => !documents.some(d => d.id === p.id)), ...documents]);
+        setDocs(documents);
         setScopeError(false);
       }
     }
-    load().catch(() => { if (active) setScopeError(true); });
-    return () => { active = false; };
-  }, []);
+    load().catch(error => {
+      if (!active) return;
+      if (error instanceof ApiError && error.status < 500) {
+        setScopeError(true);
+        return;
+      }
+      timer = setTimeout(() => {
+        load().catch(() => { if (active) setScopeError(true); });
+      }, 800);
+    });
+    return () => { active = false; clearTimeout(timer); };
+  }, [reload, scope]);
 
   function changeScope(id: string) {
     window.history.replaceState(null, '', id ? '/chat?docId=' + encodeURIComponent(id) : '/chat');
@@ -161,16 +161,20 @@ export default function KasitArchiveAssistant() {
       });
       setMessages((prev) => [...prev, { role: 'assistant', content: data.reply, sources: data.sources }]);
     } catch (error) {
+      setInput(current => current || message);
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: error instanceof Error ? error.message : String(error), error: true },
+        { role: 'assistant', content: error instanceof ApiError && error.status < 500 ? error.message :
+          error instanceof ApiError && error.status === 502
+            ? t('تعذّر إكمال الإجابة من المصادر. جرّب تحديد المستند أو السنة وأعد الإرسال.', 'Could not complete the answer. Try specifying a document or year and send again.')
+            : t('تعذّر الاتصال بفِكر. أعد إرسال السؤال بعد قليل.', 'Could not reach Fikr. Try sending your question again shortly.'), error: true },
       ]);
     } finally {
       setLoading(false);
     }
   };
 
-  const action = 'flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold shadow-sm transition hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:hover:text-blue-300';
+  const action = 'flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 py-4 text-start text-xs sm:px-5 sm:text-sm font-bold shadow-sm transition hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:hover:text-blue-300';
   return (
     <section className="relative flex h-full flex-col bg-[radial-gradient(ellipse_at_50%_38%,#e1ebef,transparent_68%)] dark:bg-[radial-gradient(ellipse_at_50%_38%,#112e47,transparent_68%)]"
       onDragOver={e => {
@@ -232,11 +236,11 @@ export default function KasitArchiveAssistant() {
               <p className="mx-auto mt-2 max-w-lg text-sm leading-7 text-slate-600 dark:text-slate-300">
                 {t('اسألني عن مستنداتك وسأجيبك مع المصادر، أو اسحب ملفًا هنا لأرشفته.', 'Ask a question for answers with sources, or drop a file here to archive it.')}
               </p>
-              <div className="mt-7 flex flex-wrap justify-center gap-2">
-                {!scope&&<button className={action} onClick={()=>readiness(t('ما مدى جاهزية البرامج للاعتماد؟','Show accreditation readiness'))}><span className="text-blue-600">◈</span>{t('تقرير الجاهزية','Readiness report')}</button>}
-                <button className={action} onClick={() => attach()}><span className="text-blue-600">↥</span>{t('أرشفة ملف', 'Archive a file')}</button>
-                <button className={action} onClick={() => prompt(selected ? t('لخّص أهم النقاط في هذا المستند مع المصادر.', 'Summarize this document with sources.') : t('لخّص ما ورد في الأرشيف عن ', 'Summarize the archive findings on '))}><span className="text-violet-500">✦</span>{t('تلخيص', 'Summarize')}</button>
-                <button className={action} onClick={() => prompt(t('ما الذي ورد في المستندات عن ', 'What do the documents say about '))}><span className="text-teal-600">⌕</span>{t('بحث بالمصادر', 'Find sources')}</button>
+              <div className="mx-auto mt-7 grid max-w-lg grid-cols-2 gap-3 [&>*:last-child:nth-child(odd)]:col-span-2">
+                {!scope&&<button className={action} onClick={()=>readiness(t('ما مدى جاهزية البرامج للاعتماد؟','Show accreditation readiness'))}><ChartNoAxesCombined size={19} className="shrink-0 text-blue-500"/>{t('تقرير الجاهزية','Readiness report')}</button>}
+                <button className={action} onClick={() => attach()}><FileUp size={19} className="shrink-0 text-blue-500"/>{t('أرشفة ملف', 'Archive a file')}</button>
+                <button className={action} onClick={() => prompt(selected ? t('لخّص أهم النقاط في هذا المستند مع المصادر.', 'Summarize this document with sources.') : t('لخّص ما ورد في الأرشيف عن ', 'Summarize the archive findings on '))}><ScanText size={19} className="shrink-0 text-violet-500"/>{t('تلخيص', 'Summarize')}</button>
+                <button className={action} onClick={() => prompt(t('ما الذي ورد في المستندات عن ', 'What do the documents say about '))}><BookOpenCheck size={19} className="shrink-0 text-teal-500"/>{t('بحث بالمصادر', 'Find sources')}</button>
               </div>
             </div>
           )}
@@ -271,7 +275,14 @@ export default function KasitArchiveAssistant() {
         </div>
       </div>
       <div className="mx-auto w-full max-w-3xl px-4 pb-3 pt-2 max-lg:pb-14">
-        {(warning || scopeError) && <p role="alert" className="mb-2 text-sm text-amber-700 dark:text-amber-400">{warning || t('تعذّر تحميل قائمة المستندات. حدّث الصفحة للمحاولة مجددًا.', 'Could not load document list. Refresh to retry.')}</p>}
+        {warning && <p role="alert" className="mb-2 text-sm text-amber-700 dark:text-amber-400">{warning}</p>}
+        {scopeError && <p role="alert" className="mb-2 text-sm text-amber-700 dark:text-amber-400">
+          {t('تعذّر تحميل قائمة المستندات.', 'Could not load the document list.')}
+          <button type="button" className="ms-2 font-bold underline" onClick={() => {
+            setScopeError(false);
+            setReload(n => n + 1);
+          }}>{t('إعادة المحاولة', 'Retry')}</button>
+        </p>}
         <form onSubmit={e => { e.preventDefault(); send(); }}
           className="rounded-3xl border border-slate-200 bg-white p-3 shadow-[0_8px_36px_#102f4b12] focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-900">
           <textarea ref={field} value={input} rows={2} maxLength={3000} dir="auto"

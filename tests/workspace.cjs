@@ -282,7 +282,11 @@ const frontendRequire = require("node:module").createRequire(
     );
     const fd = new FormData();
     fd.append("mode", "text");
+    const picker = () => call("documents", null, 200, doc, "?status=indexed&view=picker");
     const v = (await call(V, fd, 201)).id;
+    const original = (await picker()).documents;
+    assert.deepEqual(original.map(row => row.id), [doc]);
+    assert.deepEqual(Object.keys(original[0]).sort(), ["fileName","id","status"]);
     await call(V, fd, 409);
     assert.equal(
       (await call(chat, { message: "test" })).sources[0].documentId,
@@ -295,6 +299,7 @@ const frontendRequire = require("node:module").createRequire(
       v,
     );
     await pg.query("update documents set status='indexed' where id=$1", [v]);
+    assert.deepEqual((await picker()).documents.map(row => row.id), [v]);
     assert.equal(
       (await call(chat, { message: "test" })).sources[0].documentId,
       v,

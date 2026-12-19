@@ -1,4 +1,5 @@
 "use client";
+import FikrMark from "./FikrMark";
 import Image from "next/image";
 import { ArrowLeft, LockKeyhole, Moon, Sun } from "lucide-react";
 import { usePreference } from "./AppShell";
@@ -16,7 +17,7 @@ export default function LandingView() {
   return (
     <div className={dark ? "dark" : ""} dir={ar ? "rtl" : "ltr"} lang={lang}>
       <main className="university-line grid min-h-dvh bg-white text-[#102f4b] lg:grid-cols-[minmax(420px,44%)_1fr] dark:bg-[#081726] dark:text-slate-100">
-        <div className="flex flex-col px-6 py-6 sm:px-12 lg:px-[4vw] lg:py-10">
+        <div className="flex flex-col px-6 py-5 sm:px-12 lg:px-[4vw] lg:py-10">
           <header className="flex items-center gap-3">
             <Image
               unoptimized
@@ -49,7 +50,7 @@ export default function LandingView() {
               {dark ? <Sun size={18} /> : <Moon size={18} />}
             </button>
           </header>
-          <div className="mx-auto my-auto w-full max-w-md py-14">
+          <div className="mx-auto my-auto w-full max-w-md py-10 sm:py-14">
             <div className="mb-6 h-1 w-12 rounded bg-blue-600" />
             <h1 className="text-3xl leading-snug font-black sm:text-4xl">
               {t("الأرشيف الأكاديمي", "Academic archive")}
@@ -57,7 +58,8 @@ export default function LandingView() {
             <p className="mt-3 text-base leading-8 font-semibold text-slate-600 dark:text-slate-300">
               {school}
             </p>
-            <p className="mt-5 max-w-sm text-sm leading-7 text-slate-500 dark:text-slate-400">
+            <p className="mt-6 flex items-center gap-3 rounded-2xl border border-blue-100 bg-blue-50/60 p-4 text-sm leading-7 text-slate-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-slate-200">
+              <FikrMark small />
               {t(
                 "سجّل الدخول لرفع المستندات ومراجعتها والبحث في الأرشيف مع فِكر.",
                 "Sign in to upload and review documents, or search the archive with Fikr.",
@@ -65,7 +67,7 @@ export default function LandingView() {
             </p>
             <a
               href="/auth/login"
-              className="mt-8 flex w-full items-center justify-between rounded-xl bg-blue-600 px-5 py-4 text-base font-extrabold text-white shadow-sm transition hover:bg-blue-700 dark:bg-blue-600"
+              className="mt-8 flex w-full items-center justify-between rounded-xl bg-blue-600 px-5 py-4 text-base font-extrabold text-white shadow-lg shadow-blue-600/15 transition hover:bg-blue-700 dark:bg-blue-600"
             >
               {t("تسجيل الدخول", "Sign in")}
               <ArrowLeft size={20} className="ltr:rotate-180" />
@@ -77,7 +79,7 @@ export default function LandingView() {
               {t("تفعيل حساب جديد", "Activate a new account")}
             </a>
           </div>
-          <footer className="flex items-center gap-2 pb-9 text-xs leading-6 text-slate-500 dark:text-slate-400">
+          <footer className="flex items-center gap-2 pb-2 text-xs leading-6 text-slate-500 dark:text-slate-400">
             <LockKeyhole size={15} />
             {t(
               "الدخول مخصّص لأصحاب الحسابات المخوّلة.",

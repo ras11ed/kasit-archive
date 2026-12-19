@@ -1,4 +1,5 @@
 "use client";
+import FikrMark from "./FikrMark";
 import {
   CheckSquare,
   Files,
@@ -6,7 +7,6 @@ import {
   LogOut,
   Moon,
   ShieldCheck,
-  Sparkles,
   Sun,
 } from "lucide-react";
 import Image from "next/image";
@@ -128,7 +128,7 @@ export default function AppShell({
         dir={lang === "ar" ? "rtl" : "ltr"}
         className="campus flex h-dvh flex-col text-slate-900 dark:bg-slate-950 dark:text-slate-100"
       >
-        <header className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 print:hidden">
+        <header className="shrink-0 border-b border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900 print:hidden">
           <div className="mx-auto flex max-w-[1640px] flex-wrap items-center gap-x-3 px-3 sm:px-6 lg:gap-x-6 lg:px-8">
             <Link
               href="/dashboard"
@@ -142,7 +142,7 @@ export default function AppShell({
                 alt={t("الجامعة الأردنية", "University of Jordan")}
                 className="size-9 rounded-lg bg-white object-contain sm:size-11"
               />
-              <span className="leading-tight">
+              <span className="leading-tight max-[365px]:sr-only">
                 <strong className="block text-[13px] font-black tracking-tight text-slate-950 sm:text-base dark:text-white">
                   KASIT ARCHIVE
                 </strong>
@@ -186,9 +186,9 @@ export default function AppShell({
                   assistantDocument?.name ??
                   t("مساعد الأرشيف", "Archive assistant")
                 }
-                className="me-1 inline-flex items-center gap-2 rounded-full bg-linear-to-r from-blue-700 to-indigo-600 shadow-md shadow-blue-500/15 px-3 py-2 text-sm font-extrabold text-white transition hover:brightness-110 sm:px-5 sm:py-2.5 dark:ring-1 dark:ring-blue-400"
+                className="me-1 inline-flex items-center gap-2 rounded-full bg-linear-to-r from-blue-800 to-blue-600 shadow-md shadow-blue-500/15 px-3 py-2 text-sm font-extrabold text-white transition hover:brightness-110 sm:px-4 sm:py-2 dark:ring-1 dark:ring-blue-400"
               >
-                <Sparkles size={17} className="text-blue-100" />
+                <span className="grid size-6 place-items-center rounded-full bg-white [&_svg]:size-5"><FikrMark small /></span>
                 {t("فِكر", "Fikr")}
               </Link>
               <button
@@ -233,7 +233,7 @@ export default function AppShell({
           ) : (
             <div
               className={
-                "mx-auto w-full px-3 py-5 pb-12 sm:px-6 sm:py-8 lg:px-8 " +
+                "mx-auto w-full px-2 py-3 pb-12 sm:px-6 sm:py-8 lg:px-8 " +
                 (["/dashboard", "/ocr-review"].includes(pathname)
                   ? "max-w-[1640px]"
                   : "max-w-7xl")
