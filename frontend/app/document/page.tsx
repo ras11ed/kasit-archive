@@ -56,8 +56,8 @@ function ApprovedText({ id }: { id: string }) {
   }, [id]);
 
   return (
-    <Card title={t("النص المعتمد", "Approved text")}>
-      {error && <Notice>{error}</Notice>}
+    <Card title={units?.some(u => u.contentFormat === "structured_cells") ? t("الجدول المعتمد", "Approved spreadsheet") : t("النص المعتمد", "Approved text")}>
+      {error && <Notice>{t("تعذّر عرض النسخة المعتمدة. يمكنك فتح الملف الأصلي أدناه أو المحاولة لاحقًا.", "The approved copy is unavailable. Open the original below or try again later.")}</Notice>}
       {!units && !error && (
         <p className="text-sm text-slate-500">
           {t("جاري التحميل…", "Loading…")}
@@ -381,7 +381,7 @@ function DocumentView({
         </div>
 
         <div className="min-w-0 space-y-6">
-          {doc.status === "indexed" && <ApprovedText id={doc.id} />}
+          {doc.status === "indexed" && <ApprovedText key={doc.id} id={doc.id} />}
           <Card title={t("المستند الأصلي", "Original document")}>
             <OriginalPreview
               id={doc.id}

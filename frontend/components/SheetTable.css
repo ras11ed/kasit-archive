@@ -1,0 +1,85 @@
+/* The sheet owns its scroll area so rich-text wrapping never compresses columns. */
+.archive-sheet {
+  --line: #dbe4f0;
+  --paper: #fff;
+  --stripe: #f7faff;
+  --header: #e8f1ff;
+  --accent: #184491;
+  --hover: #e2eeff;
+  min-width: 0;
+}
+.dark .archive-sheet {
+  --line: #334766;
+  --paper: #0f172a;
+  --stripe: #152139;
+  --header: #193156;
+  --accent: #bfdbfe;
+  --hover: #203c62;
+}
+.archive-sheet button {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .5rem .65rem;
+  border-radius: .6rem;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.archive-sheet button:hover, .archive-sheet button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--header);
+}
+.archive-sheet button:disabled { opacity: .45; }
+.archive-sheet-scroll {
+  overflow: auto;
+  max-height: 65dvh;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  scrollbar-color: #819bc0 var(--stripe);
+}
+dialog .archive-sheet { display: flex; flex-direction: column; height: 100%; }
+dialog .archive-sheet-scroll { max-height: none; flex: 1; min-height: 0; }
+.archive-sheet-scroll table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+  min-width: 100%;
+  text-align: center;
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.65;
+}
+.archive-sheet-scroll th, .archive-sheet-scroll td {
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  padding: .5rem .8rem;
+}
+.archive-sheet-scroll td { min-width: 6rem; background: var(--paper); }
+.archive-sheet-scroll td span {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  max-width: 30rem;
+  margin-inline: auto;
+}
+.archive-sheet-scroll thead { position: sticky; top: 0; z-index: 2; }
+.archive-sheet-scroll th {
+  font-size: .75rem;
+  background: var(--stripe);
+  color: var(--accent);
+  padding: .32rem .75rem;
+  text-align: center;
+}
+.archive-sheet-scroll tr > th:first-child { position: sticky; left: 0; z-index: 1; min-width: 3rem; }
+.archive-sheet-scroll thead td {
+  background: var(--header);
+  color: var(--accent);
+  font-weight: 800;
+  box-shadow: inset 0 -2px var(--line);
+}
+.archive-sheet-scroll thead td span { max-width: 10rem; max-height: 20dvh; overflow: auto; }
+.archive-sheet-scroll tbody tr:nth-child(even) td { background: var(--stripe); }
+.archive-sheet-scroll tbody tr:hover td, .archive-sheet-scroll tbody tr:hover th { background: var(--hover); }
+.archive-sheet-scroll tbody td:hover { box-shadow: inset 0 0 0 2px #4582ea; }

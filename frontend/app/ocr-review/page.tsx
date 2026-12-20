@@ -1,20 +1,20 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import AppShell, { useApp } from "@/components/AppShell";
 import { emptyPages, hasText } from "@/lib/extraction";
 import OcrRecovery from "@/components/OcrRecovery";
-import { FileWarning } from "lucide-react";
+import { FileWarning, XCircle } from "lucide-react";
 import OriginalPreview from "@/components/OriginalPreview";
 import RichContent, {
   unitLabel,
   type ContentUnit,
 } from "@/components/RichContent";
 import { TableEditor, type View, type Action } from "@/components/TableEditor";
-import { api, buttonClass, Card, formatDate, Notice } from "@/components/ui";
+import { api, ApiError, buttonClass, Card, formatDate, Notice } from "@/components/ui";
 
 interface PendingDocument {
   isMine:boolean;
@@ -106,6 +106,9 @@ function ReviewEditor({
   type Snapshot = { content: string; signature: string };
   const [past, setPast] = useState<Snapshot[]>([]),
     [future, setFuture] = useState<Snapshot[]>([]);
+  const cancelDialog = useRef<HTMLDialogElement>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     let live = true;
@@ -160,7 +163,7 @@ function ReviewEditor({
     };
   }, [dirty, busy, t]);
   async function send(u: ReviewUnit, action: Action, step = 0) {
-    if (busy || submitting || recovering) return false;
+    if (busy || submitting || recovering || cancelling) return false;
     const read = action.kind === "read";
     setBusy(true);
     setError("");
@@ -201,17 +204,36 @@ function ReviewEditor({
       setBusy(false);
     }
   }
+  const spreadsheet = /\.(csv|xlsx)$/i.test(doc.fileName);
   const pdf = /\.pdf$/i.test(doc.fileName);
   const blanks = emptyPages(units ?? [], edits);
 
   const empty = units?.length === blanks.length;
   const needsCheck = pdf && blanks.length > 0 && !empty;
-  const blocked = dirty || busy || submitting || recovering;
+  const blocked = dirty || busy || submitting || recovering || cancelling;
   const noApproval =
     blocked ||
     empty ||
     (needsCheck && confirmed !== blanks.join(",")) ||
     Object.values(issues).some(Boolean);
+  async function cancelUpload() {
+    if (!doc.isMine || busy || submitting || recovering || cancelling) return;
+    setCancelling(true);
+    setCancelError("");
+    try {
+      await api(url, { method: "DELETE", json: { cancelUpload: true, version } });
+      mark(false);
+      cancelDialog.current?.close();
+      router.replace("/ocr-review?cancelled=1");
+    } catch (e) {
+      setCancelling(false);
+      setCancelError(e instanceof ApiError && e.status === 409
+        ? t("تغيّرت حالة الملف أو صلاحياتك، أو توجد مسودة لمراجع آخر. حدّث القائمة للتحقق قبل المحاولة مجددًا.",
+            "The file or your access changed, or another reviewer has a draft. Refresh the queue to check.")
+        : t("تعذّر تأكيد الإلغاء. تحقّق من قائمة المراجعة.", "Could not confirm cancellation. Check the review queue."));
+    }
+  }
+
   const approve = async () => {
     if (!units || noApproval) return;
     setSubmitting(true);
@@ -257,6 +279,33 @@ function ReviewEditor({
                 ? t("مسودة شخصية محفوظة", "Personal draft saved")
                 : ""}
         </span>
+        {doc.isMine && <>
+          <button type="button" disabled={busy || submitting || recovering || cancelling}
+            className="inline-flex items-center gap-2 rounded-xl border border-rose-200 px-4 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950"
+            onClick={() => { setCancelError(""); cancelDialog.current?.showModal(); }}>
+            <XCircle size={17} aria-hidden />{t("إلغاء الرفع", "Cancel upload")}
+          </button>
+          <dialog ref={cancelDialog} aria-labelledby="cancel-title" aria-describedby="cancel-details"
+            onCancel={e => { if (cancelling) e.preventDefault(); }}
+            className="fixed inset-0 m-auto w-[min(28rem,92vw)] rounded-2xl bg-white p-6 text-start text-slate-900 shadow-xl backdrop:bg-slate-950/50 dark:bg-slate-900 dark:text-white">
+            <h2 id="cancel-title" className="text-xl font-black">{t("إلغاء رفع الملف؟", "Cancel this upload?")}</h2>
+            <div id="cancel-details" className="my-4 space-y-2 text-sm leading-7">
+              <bdi className="block font-bold wrap-anywhere">{doc.fileName}</bdi>
+              <p>{t("ستُحذف هذه النسخة وجميع تعديلاتك نهائيًا من كل التخصصات المحددة، ولن تنتقل إلى سلة المحذوفات.",
+                "This upload and your edits will be permanently removed from all selected programs, without going to Trash.")}</p>
+              {doc.revision > 1 && <p className="font-bold">{t("سيبقى الإصدار المعتمد السابق محفوظًا.", "The previous approved version will be kept.")}</p>}
+            </div>
+            {cancelError && <p role="alert" className="mb-4 text-sm text-rose-600 dark:text-rose-300">{cancelError}</p>}
+            <div className="flex flex-wrap justify-end gap-3">
+              <button type="button" className={btn} disabled={cancelling} onClick={() => cancelDialog.current?.close()}>
+                {t("متابعة المراجعة", "Keep reviewing")}
+              </button>
+              <button type="button" className={buttonClass + " bg-rose-700! hover:bg-rose-800!"} disabled={cancelling} onClick={cancelUpload}>
+                {cancelling ? t("جارٍ الإلغاء…", "Cancelling…") : t("نعم، ألغِ الرفع", "Yes, cancel upload")}
+              </button>
+            </div>
+          </dialog>
+        </>}
         <button
           onClick={approve}
           disabled={!units || noApproval}
@@ -369,8 +418,13 @@ function ReviewEditor({
           </Notice>
         </div>
       )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <Card
+      <div className={spreadsheet ? "min-w-0 space-y-3" : "grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"}>
+        {spreadsheet ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm wrap-anywhere">
+            <span className="text-slate-600 dark:text-slate-300">{t("معاينة للقراءة فقط · مرّر أفقيًا لرؤية بقية الأعمدة", "Read-only preview · Scroll horizontally for more columns")}</span>
+            <OriginalPreview id={doc.id} fileType={doc.fileType} fileName={doc.fileName} />
+          </div>
+        ) : <Card
           title={t("المستند الأصلي", "Original")}
           className="min-w-0 lg:sticky lg:top-4 lg:self-start"
         >
@@ -379,7 +433,7 @@ function ReviewEditor({
             fileType={doc.fileType}
             fileName={doc.fileName}
           />
-        </Card>
+        </Card>}
         <div className="min-w-0 space-y-4">
           {!units && !error && <p>{t("جارٍ التحميل…", "Loading…")}</p>}
           {!recovering &&
@@ -431,7 +485,7 @@ function ReviewEditor({
                   {view ? (
                     <fieldset
                       className="min-w-0 space-y-3"
-                      disabled={busy || submitting || recovering}
+                      disabled={busy || submitting || recovering || cancelling}
                     >
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -468,15 +522,7 @@ function ReviewEditor({
                           {t(explain(issues[unit.unitId]), issues[unit.unitId])}
                         </Notice>
                       )}
-                      {unit.contentFormat === "structured_cells" && (
-                        <p className="text-xs">
-                          {t(
-                            "ورقة بيانات للعرض فقط. هذا التنسيق لا يدعم عمليات محرر الجداول.",
-                            "Worksheet preview only. This format does not support table operations.",
-                          )}
-                        </p>
-                      )}
-                      <div className="max-h-[70vh] overflow-auto">
+                      <div className={unit.contentFormat === "structured_cells" ? "min-w-0" : "max-h-[70vh] overflow-auto"}>
                         {hasText(value) ? (
                           <RichContent
                             content={value}
@@ -504,6 +550,7 @@ function ReviewEditor({
 
 function Review({ docId }: { docId: string | null }) {
   const { t, lang } = useApp();
+  const cancelled = useSearchParams().get("cancelled") === "1" && !docId;
   const router = useRouter();
   const [pending, setPending] = useState<PendingDocument[] | null>(null);
   const [error, setError] = useState("");
@@ -517,7 +564,7 @@ function Review({ docId }: { docId: string | null }) {
         if (!live) return;
         setError("");
         setPending(documents);
-        if (!docId && documents[0])
+        if (!docId && !cancelled && documents[0])
           router.replace(`/ocr-review?docId=${documents[0].id}`);
       })
       .catch((e) => {
@@ -526,13 +573,14 @@ function Review({ docId }: { docId: string | null }) {
     return () => {
       live = false;
     };
-  }, [docId, router]);
+  }, [docId, router, cancelled]);
 
   const [cycle, setCycle] = useState(0);
   const selected = pending?.find((d) => d.id === docId);
 
   return (
     <div className="space-y-4">
+      {cancelled && <Notice tone="info">{t("تم إلغاء الرفع وإزالة النسخة من قائمة المراجعة.", "Upload cancelled and removed from review.")} <Link className="font-bold underline" href="/upload">{t("رفع ملف آخر", "Upload another file")}</Link></Notice>}
       <details
         className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"
         open={!selected}

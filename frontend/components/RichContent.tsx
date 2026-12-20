@@ -1,5 +1,6 @@
 'use client';
 
+import SheetTable from './SheetTable';
 import { useMemo } from 'react';
 
 import { readingDirection, renderContent, type ContentFormat } from '@/lib/render-content';
@@ -34,56 +35,6 @@ export function unitLabel(unit: ContentUnit, t: (ar: string, en: string) => stri
     default:
       return unit.unitId;
   }
-}
-
-interface Sheet {
-  sheetName?: string;
-  rows: { rowNumber: number; hidden?: boolean; cells: { columnNumber: number; text: string; address: string }[] }[];
-}
-
-function SheetTable({ content }: { content: string }) {
-  const sheet = useMemo<Sheet | null>(() => {
-    try {
-      const parsed = JSON.parse(content);
-      return Array.isArray(parsed?.rows) ? parsed : null;
-    } catch {
-      return null;
-    }
-  }, [content]);
-
-  if (!sheet) return <pre className="overflow-x-auto whitespace-pre-wrap text-xs">{content}</pre>;
-
-  const columns = Math.max(0, ...sheet.rows.flatMap((r) => r.cells.map((c) => c.columnNumber)));
-  const letter = (n: number): string => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26));
-
-  return (
-    <div className="rich">
-      <table dir="ltr">
-        <thead>
-          <tr>
-            <th />
-            {Array.from({ length: columns }, (_, i) => (
-              <th key={i}>{letter(i + 1)}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sheet.rows
-            .filter((r) => !r.hidden)
-            .map((row) => (
-              <tr key={row.rowNumber}>
-                <th>{row.rowNumber}</th>
-                {Array.from({ length: columns }, (_, i) => (
-                  <td key={i} dir="auto">
-                    {row.cells.find((c) => c.columnNumber === i + 1)?.text ?? ''}
-                  </td>
-                ))}
-              </tr>
-            ))}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 /** Readable, sanitized rendering of extracted or approved document content. */

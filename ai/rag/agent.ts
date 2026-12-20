@@ -8,6 +8,7 @@ import type {
 } from "./types";
 
 import {
+  isSearchQuery,
   searchToolDeclaration,
   executeDocumentSearch,
 } from "./search-tool";
@@ -170,12 +171,7 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
 `;
   const requestModel = createMistralSession();
   for (let step = 0; step < 2; step++) {
-    const allowedFunctions =
-      step === 0
-        ? ["search_documents"]
-        : step === 1
-          ? ["finish_answer"]
-          : ["search_documents", "finish_answer"];
+    const allowedFunctions = [step === 0 ? "search_documents" : "finish_answer"];
 
     const response = await requestModel(
       `https://api.mistral.ai/v1/chat/completions`,
@@ -242,7 +238,8 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
 
     if (
       calls.length !== 1 ||
-      !allowedFunctions.includes(calls[0].name)
+      !allowedFunctions.includes(calls[0].name) ||
+      (calls[0].name === "search_documents" && !isSearchQuery(calls[0].args))
     ) {
       // Never run an unrequested tool or trust free text. Fall back to the
       // citation-checked JSON path with the original authorized scope.
@@ -254,7 +251,13 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
 
     if (call.name === "finish_answer") {
       steps.push("إنهاء الإجابة");
-      return finishAnswer(call.args, sources, steps);
+      try {
+        return finishAnswer(call.args, sources, steps);
+      } catch {
+        // Discard malformed references and make one independent, validated attempt.
+        const result = await ask(input);
+        return { ...result, steps: [...steps, "إعادة التحقق من المراجع"] };
+      }
     }
 
     // نحفظ رسالة النموذج كاملة، بما فيها توقيعات التفكير.

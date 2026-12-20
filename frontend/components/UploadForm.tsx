@@ -2,9 +2,9 @@
 
 import { CloudUpload, FileCheck2 } from "lucide-react";
 import { PdfOptions, isPdf, type PdfMode } from "./PdfMode";
-import { suggestions } from "@/lib/upload-suggestions";
+import { academicYear, filenameYear, suggestions } from "@/lib/upload-suggestions";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useApp } from "@/components/AppShell";
 import {
@@ -60,6 +60,11 @@ export default function UploadForm({
   const [fields, setFields] = useState<Record<string, string>>(
     initialFile ? suggestions(initialFile.name) : {},
   );
+  const yearInput = useRef<HTMLInputElement>(null);
+  const [checkYear, setCheckYear] = useState(false);
+  const year = academicYear(fields.year ?? "");
+  const suggestedYear = files.length === 1 ? filenameYear(file.name) : "";
+  const invalidYear = checkYear && year === null;
   const [duplicate, setDuplicate] = useState(false);
   function choose(list: FileList | null) {
     if (uploading || !list?.length) return;
@@ -69,6 +74,7 @@ export default function UploadForm({
       return;
     }
     setCurrent(0);
+    setCheckYear(false);
     setFiles(selected);
     setPdfMode("missing_text");
     setError("");
@@ -128,6 +134,11 @@ export default function UploadForm({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (uploading || !file || !allowed) return;
+    if (year === null) {
+      setCheckYear(true);
+      yearInput.current?.focus();
+      return;
+    }
     onBusy?.(true);
     setUploading(true);
     setError("");
@@ -148,7 +159,7 @@ export default function UploadForm({
           );
         const form = new FormData();
         for (const [key, value] of Object.entries(fields))
-          form.append(key, value);
+          form.append(key, key === "year" ? year : value);
         if (isPdf(file)) form.append("pdfMode", pdfMode);
         if (duplicate) form.append("allowDuplicate", "yes");
         form.append("file", file);
@@ -399,11 +410,52 @@ export default function UploadForm({
           )}
           {Object.entries({
             type: t("نوع المستند", "Document type"),
-            year: t("العام 2026-2027", "Year 2026-2027"),
-            term: t("الفصل 1، 2، 3", "Term 1, 2, 3"),
+            year: t("العام الدراسي", "Academic year"),
+            term: t("الفصل الدراسي", "Semester"),
             reference: t("الرقم المرجعي", "Reference"),
             keywords: t("كلمات مفتاحية", "Keywords"),
           }).map(([k, label]) => (
+            k === "year" ? (
+              <div key={k} className="text-sm">
+                <label>
+                  {label}
+                  <input
+                    ref={yearInput}
+                    dir="ltr"
+                    className={inputClass + " text-left tabular-nums"}
+                    placeholder="YYYY-YYYY"
+                    maxLength={32}
+                    value={fields.year ?? ""}
+                    aria-invalid={invalidYear}
+                    onBlur={() => {
+                      setCheckYear(true);
+                      if (year !== null) setFields(prev => ({ ...prev, year }));
+                    }}
+                    onChange={e => setFields({ ...fields, year: e.target.value })}
+                  />
+                </label>
+                {invalidYear && <p role="alert" className="mt-1 text-xs leading-6 text-red-700 dark:text-red-300">
+                  {t("أدخل سنتين متتاليتين بينهما شرطة أو اترك الخانة فارغة.", "Enter two consecutive years separated by a dash, or leave blank.")}
+                </p>}
+                {suggestedYear && !fields.year && (
+                  <button type="button" className="mt-2 text-xs font-bold text-blue-700 underline dark:text-blue-300"
+                    onClick={() => setFields(prev => ({ ...prev, year: suggestedYear }))}>
+                    {t("استخدام العام من اسم الملف", "Use year from file name")} <bdi dir="ltr">{suggestedYear}</bdi>
+                  </button>
+                )}
+              </div>
+            ) : k === "term" ? (
+              <label key={k} className="text-sm">
+                {label}
+                <select className={inputClass} value={fields.term ?? ""}
+                  onChange={e => setFields({ ...fields, term: e.target.value })}>
+                  <option value="">{t("غير محدد", "Not specified")}</option>
+                  <option value="1">{t("الفصل الأول", "First semester")}</option>
+                  <option value="2">{t("الفصل الثاني", "Second semester")}</option>
+                  <option value="3">{t("الفصل الصيفي", "Summer semester")}</option>
+                </select>
+              </label>
+            ) : (
             <label key={k} className="text-sm">
               {label}
               <input
@@ -413,6 +465,7 @@ export default function UploadForm({
                 onChange={(e) => setFields({ ...fields, [k]: e.target.value })}
               />
             </label>
+            )
           ))}
           {(error.includes("Duplicate file") ||
             Object.values(results).some((r) =>

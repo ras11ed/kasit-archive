@@ -6,10 +6,12 @@ import { loadAcceptedDocument } from '../processing/src/load-accepted-document.t
 import { extractMetricRecords, type StatisticsTable } from './extract-records.ts';
 import type { MetricRecord } from './statistics.ts';
 
+import { enrollmentTable, type EnrollmentTable } from './enrollment-table.ts';
+
 type Sql = NeonQueryFunction<false, false>;
 
-function sheetGrid(data: unknown): string[][] {
-  return sheetSchema.parse(data).rows.map(row => {
+function sheetGrid(rows: ReturnType<typeof sheetSchema.parse>["rows"]): string[][] {
+  return rows.map(row => {
     const cells: string[] = [];
     for (const cell of row.cells) {
       const letters = cell.address.replace(/\d+$/, '');
@@ -21,9 +23,10 @@ function sheetGrid(data: unknown): string[][] {
 }
 
 // Reads student counts from the text a reviewer approved. Older automatic approvals are not used.
-export async function readMetricRecords(acceptedFilePath: string): Promise<MetricRecord[]> {
+export async function readAnalytics(acceptedFilePath: string) {
   const document = await loadAcceptedDocument(acceptedFilePath);
   const units = new Map(document.units.map(unit => [unit.unitId, unit]));
+  const enrollment: EnrollmentTable[] = [];
   const tables = buildGeneralAnalyticsDraft(document).tables.flatMap((table): StatisticsTable[] => {
     const unit = units.get(table.unitId)!;
     if (unit.approval.method !== 'human') return [];
@@ -35,23 +38,36 @@ export async function readMetricRecords(acceptedFilePath: string): Promise<Metri
     };
     if (table.format === 'structured_cells') {
       const heading = reference.kind === 'worksheet' ? reference.sheetName : '';
-      return [{ ...base, caption: '', heading, text: '', grid: sheetGrid(table.data) }];
+      const { rows } = sheetSchema.parse(table.data);
+      const grid = { ...base, caption: '', heading, text: '', grid: sheetGrid(rows) };
+      const parsed = enrollmentTable(grid, rows.map(row=>row.rowNumber));
+      if (parsed) enrollment.push(parsed);
+      return [grid];
     }
     if (!table.grid) return [];
     const blocks = extractContentBlocks(unit);
     const index = blocks.findIndex(block => block.kind === 'table' && table.tableId.endsWith(`:table-${block.tableIndex! + 1}`));
     const heading = blocks.slice(Math.max(0, index - 2), index).filter(block => block.kind === 'text');
-    return [{
+    const grid = {
       ...base, caption: (table.data as { caption: string }).caption,
       heading: heading.map(block => block.text).join('\n'),
       text: blocks.filter(block => block.kind === 'text').map(block => block.text).join('\n'),
       grid: table.grid.map(row => row.map(cell => cell?.text ?? '')),
-    }];
+    };
+    if (!table.issues.length) {
+      const parsed = enrollmentTable({ ...grid, location: base.location + ' · ' + table.tableId });
+      if (parsed) enrollment.push(parsed);
+    }
+    return [grid];
   });
-  return extractMetricRecords(tables);
+  return { records: extractMetricRecords(tables), enrollment };
 }
 
-export async function saveRecords(sql: Sql, documentId: string, records: readonly MetricRecord[]) {
+export async function readMetricRecords(path: string) {
+  return (await readAnalytics(path)).records;
+}
+
+export async function saveRecords(sql: Sql, documentId: string, records: readonly (MetricRecord | EnrollmentTable)[]) {
   await sql.transaction([
     sql`DELETE FROM analytics_records WHERE document_id = ${documentId}::uuid`,
     ...records.map(record => sql`
@@ -65,7 +81,7 @@ export async function loadRecords(sql: Sql, documentIds: readonly string[]): Pro
   if (!documentIds.length) return [];
   const rows = await sql`
     SELECT record FROM analytics_records
-    WHERE document_id = ANY(${documentIds as string[]}::uuid[])
+    WHERE record->>'metric' = 'student_count' AND document_id = ANY(${documentIds as string[]}::uuid[])
     ORDER BY document_id, record_id
   `;
   return withoutCopies(rows.map(row => row.record as MetricRecord));

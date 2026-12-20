@@ -1,11 +1,12 @@
 import { replacementKey } from "@/lib/ocr-recovery";
+import { approvedSnapshot } from "@/lib/storage/approved";
 import { emptyPages } from "@/lib/extraction";
 import { NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { sql, and, eq } from "drizzle-orm";
 
 import { requireUser } from "@/lib/auth";
-import { findAccessibleDocument, reviewAccess } from "@/lib/access";
+import { findAccessibleDocument, reviewAccess, UUID } from "@/lib/access";
 import { aiService, AiServiceError } from "@/lib/ai-service";
 import { db } from "@/lib/db";
 import { documents } from "@/lib/db/schema";
@@ -36,6 +37,53 @@ const forbidden = () =>
     { error: "لا تملك صلاحية اعتماد هذا الإصدار." },
     { status: 403 },
   );
+
+// Cancel one unpublished upload. A withdrawal would hide the entire series.
+export async function DELETE(
+  request: Request,
+  ctx: RouteContext<"/api/documents/[id]/review">,
+) {
+  const { user, error } = await requireUser();
+  if (error) return error;
+  const { id } = await ctx.params;
+  const input = z.object({
+    cancelUpload: z.literal(true),
+    version: z.string().max(80).nullable(),
+  }).strict().safeParse(await request.json().catch(() => null));
+  if (!UUID.test(id) || !input.success)
+    return NextResponse.json({ error: "Invalid cancellation." }, { status: 400 });
+
+  // Approval and OCR also claim the pending row. Only one transition can win.
+  // Enqueue storage cleanup in the same statement, never deleting a shared original.
+  const result = await db.execute(sql`
+    with removed as (
+      delete from documents
+      where id=${id}::uuid and uploaded_by=${user.id}::uuid
+        and status='pending_review' and reviewed_by is null and reviewed_at is null
+        and ${reviewAccess(user)}
+        and not exists (select from documents newer where newer.archive_id=documents.archive_id
+                        and newer.revision>documents.revision)
+        and not exists (select from archive_events where document_id=documents.id)
+        and not exists (select from workspace_links where document_id=documents.id)
+        and not exists (select from review_drafts where document_id=documents.id
+                        and user_id<>${user.id}::uuid and edits<>'{}'::jsonb)
+        and (select updated_at::text from review_drafts where document_id=documents.id
+             and user_id=${user.id}::uuid and edits<>'{}'::jsonb)
+             is not distinct from ${input.data.version}::text
+      returning id, storage_path
+    )
+    insert into archive_cleanup(document_id,storage_key)
+    select r.id,case when not exists (
+      select from documents d where d.id<>r.id and d.storage_path=r.storage_path
+    ) then r.storage_path end
+    from removed r returning document_id
+  `);
+  if (!result.rows.length)
+    return NextResponse.json({ error: "Upload no longer cancellable." }, { status: 409 });
+  // The worker also drains outstanding jobs periodically if this request fails.
+  await aiService("/archive/cleanup", { method: "POST" }).catch(() => null);
+  return NextResponse.json({ cancelled: true });
+}
 
 // Extracted content units awaiting human review.
 export async function GET(
@@ -104,6 +152,14 @@ export async function GET(
       { headers: { "cache-control": "private, no-store" } },
     );
   } catch (err) {
+    if (document.status === "indexed" && document.reviewedBy && document.reviewedAt &&
+        err instanceof AiServiceError && (err.status === 404 || err.status >= 500)) {
+      const units = await approvedSnapshot(document.id, document.contentHash).catch(() => null);
+      const headers = { "cache-control": "private, no-store" };
+      return units
+        ? NextResponse.json({ units }, { headers })
+        : NextResponse.json({ error: "Approved copy unavailable." }, { status: 503, headers });
+    }
     if (
       err instanceof AiServiceError &&
       err.status === 404 &&

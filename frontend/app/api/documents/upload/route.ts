@@ -124,7 +124,15 @@ export async function POST(request: Request) {
     const fileBuffer = Buffer.from(await file.arrayBuffer());
 
     const meta=metadataSchema.safeParse(Object.fromEntries(['type','year','term','reference','keywords'].filter(k=>formData.has(k)).map(k=>[k,formData.get(k)])));
-    if(!meta.success||file.name.length>255)return NextResponse.json({error:"تحقق من بيانات الملف والسنة الدراسية. Invalid metadata."},{status:400});
+    if (file.name.length > 255) return NextResponse.json({ error: "اسم الملف أطول من 255 حرفًا. File name too long." }, { status: 400 });
+    if (!meta.success) {
+      const field = meta.error.issues[0]?.path[0];
+      const error = field === "year" ? "أدخل سنتين متتاليتين أو اترك العام فارغًا. Enter consecutive years or leave blank."
+        : field === "term" ? "اختر الفصل الأول أو الثاني أو الصيفي. Select a valid term."
+        : field === "keywords" ? "الكلمات المفتاحية تتجاوز 400 حرف. Keywords exceed 400 characters."
+        : "تحقّق من نوع المستند والرقم المرجعي. Check document type and reference.";
+      return NextResponse.json({ error, field }, { status: 400 });
+    }
     const contentHash=createHash('sha256').update(fileBuffer).digest('hex');
     if(formData.get('allowDuplicate')!=='yes'){
      const dup=await db.execute(sql`select 1 from documents d join ${scope(user)} a on a.document_id=d.id

@@ -22,7 +22,7 @@ interface Cell { department: string | null; degree: string; gender: Gender; valu
 
 const clean = (value: string) => value.normalize('NFKC').replace(/[‎‏؜‪-‮⁦-⁩ـ]/g, '').replace(/\s+/g, ' ').trim();
 const westernDigits = (value: string) => value.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632)).replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 1776));
-const normalize = (value: string) => westernDigits(clean(value)).toLowerCase()
+export const normalize = (value: string) => westernDigits(clean(value)).toLowerCase()
   .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[ً-ْ]/g, '');
 
 const GENDERS: [Gender, RegExp][] = [
@@ -45,13 +45,13 @@ const TOTAL_ROW = /^(ال)?(مج|مجموع|اجمالي)( |$)|^(ال)?كليه(
 const GENERIC_LABEL = /^((ال)?(عدد|اعداد) )?(ال)?(طلاب|طلبه|عدد|اعداد|جنس|برنامج|درجه|درجه علميه)( (ال)?مسجلين)?$|^(number of |enrolled )?(students|enrol+ment|gender|count|degree|program)$/;
 const STUDENTS = /طلاب|طلبه|students?|enrol+/;
 // Counts of other groups must never be reported as enrolled students.
-const OTHER_POPULATION = /خريج|مقبول|مستجد|منسحب|وافد|متوقع|هييه التدريس|هيئه التدريس|مدرس|موظف|graduates|graduated|admitted|applicants|withdrawn|staff|employees|faculty members/;
+export const OTHER_POPULATION = /خريج|مقبول|مستجد|منسحب|وافد|متوقع|هييه التدريس|هيئه التدريس|مدرس|موظف|graduates|graduated|admitted|applicants|withdrawn|staff|employees|faculty members/;
 
-const genderOf = (text: string) => GENDERS.find(([, pattern]) => pattern.test(normalize(text)))?.[0];
+export const genderOf = (text: string) => GENDERS.find(([, pattern]) => pattern.test(normalize(text)))?.[0];
 const degreesIn = (text: string) => DEGREES.filter(([, pattern]) => pattern.test(normalize(text))).map(([name]) => name);
 
 // undefined: not a count at all. null: the source leaves the value blank.
-function parseCount(text: string): number | null | undefined {
+export function parseCount(text: string): number | null | undefined {
   const value = westernDigits(clean(text));
   if (!value || /^[-–—]+$/.test(value)) return null;
   if (!/^\d+$|^\d{1,3}([,٬]\d{3})+$/.test(value)) return undefined;
@@ -59,7 +59,7 @@ function parseCount(text: string): number | null | undefined {
   return Number.isSafeInteger(count) ? count : undefined;
 }
 
-function datesIn(text: string) {
+export function datesIn(text: string) {
   const source = westernDigits(clean(text));
   const dates = new Set<string>();
   const add = (year: string, month: string, day: string) => {

@@ -102,6 +102,7 @@ const frontendRequire = require("node:module").createRequire(
   stub["./db"] = { db };
   stub["./db/schema"] = stub["@/lib/db/schema"];
   stub["@/lib/access"] = load("lib/access");
+  stub["@/lib/storage/approved"] = load("lib/storage/approved");
   stub["./access"] = stub["@/lib/access"];
   const {percent,readinessIntent}=load("lib/readiness");
   assert.equal(percent([]),"—");
@@ -110,7 +111,14 @@ const frontendRequire = require("node:module").createRequire(
   assert.equal(readinessIntent("شو الأدلة الناقصة؟"),"missing");
   assert.equal(readinessIntent("Show missing evidence"),"missing");
   assert.equal(readinessIntent("عدد الطلاب"),null);
-  const {suggestions}=load("lib/upload-suggestions");
+  const {suggestions,academicYear,filenameYear}=stub["./upload-suggestions"]=load("lib/upload-suggestions");
+  for (const value of ["2024-2025", "2025-2024", " ٢٠٢٤ / ٢٠٢٥ ", "۲۰۲۵–۲۰۲۴", "\u200f2025-2024"]) {
+    assert.equal(academicYear(value),"2024-2025");
+  }
+  assert.equal(academicYear(""),"");
+  for (const value of ["2024", "2025-2025", "2023-2025", "test"]) assert.equal(academicYear(value),null);
+  assert.equal(filenameYear("أعداد طلبة الكلية 2025-2024.pdf"),"2024-2025");
+  assert.equal(filenameYear("2023-2024 vs 2024-2025.pdf"),"");
   assert.equal(suggestions("قرار التسكين.pdf").type, "قرار تسكين مؤهل");
   assert.equal(
     suggestions("قرار تعديل نسب الادماج.pdf").type,
@@ -402,8 +410,10 @@ const frontendRequire = require("node:module").createRequire(
     file.delete("pdfMode");
     file.append("programId", p);
     file.set("file", new File(["unique"], "exam.pdf"));
+    file.set("year", "2025-2024");
+    const uploadedYear = (await call("documents/upload", file, 201)).document.id;
+    assert.equal((await pg.query("select metadata->>'year' as year from documents where id=$1",[uploadedYear])).rows[0].year,"2024-2025");
     file.set("year", "2026-2027");
-    await call("documents/upload", file, 201);
     await call("documents/upload", file, 409);
     assert.equal(processed.at(-1), undefined);
     for (const mode of ["missing_text", "native_only", "all_pages"]) {
@@ -418,7 +428,7 @@ const frontendRequire = require("node:module").createRequire(
     await call("documents/upload", file, 201);
     assert.equal(processed.at(-1), undefined);
     file.set("year", "2026-2030");
-    await call("documents/upload", file, 400);
+    assert.equal((await call("documents/upload", file, 400)).field,"year");
     await pg.query(
       "update assistant_usage set requests=15,window_start=date_trunc('minute',now()) where user_id=$1",
       [doctor],
@@ -479,10 +489,63 @@ const frontendRequire = require("node:module").createRequire(
     assert.ok(!(await queue()).some(d=>d.id===own));
     actor.id=peer;
     await call(D,null,404,own);
+    extraction=new AiServiceError("No extraction result for this document.",404);
+    let reads=0;
+    const content=JSON.stringify({rows:[{rowNumber:1,cells:[{columnNumber:1,text:"عدد"}]}]});
+    const sourceHash=(await pg.query("select content_hash from documents where id=$1",[own])).rows[0].content_hash;
+    const snapshot={schemaVersion:1,status:"accepted",documentId:own,source:{sha256:sourceHash},
+      units:[{unitId:"csv",reference:{kind:"csv_table"},contentFormat:"structured_cells",content,
+        acceptedContentHash:require("crypto").createHash("sha256").update(content).digest("hex")}]};
+    stub["@/lib/storage/r2"].r2.send=async command=>{
+      reads++;
+      assert.equal(command.input.Key,`fikr-results/v1/${own}.json.gz`);
+      const bytes=require("zlib").gzipSync(JSON.stringify([["accepted-1.json",Buffer.from(JSON.stringify(snapshot)).toString("base64")]]));
+      return {ContentLength:bytes.length,Body:{transformToByteArray:async()=>bytes}};
+    };
+    await call(R,null,404,own);
+    assert.equal(reads,0);
     await pg.query("update documents set status='indexed' where id=$1",[own]);
+    const recovered=await call(R,null,200,own);
+    assert.equal(recovered.units[0].content,content);
+    assert.equal(recovered.units[0].editable,false);
+    snapshot.documentId=doc;
+    await call(R,null,503,own);
+    snapshot.documentId=own;
+    snapshot.units[0].content="tampered";
+    await call(R,null,503,own);
+    extraction=undefined;
+    stub["@/lib/storage/r2"].r2.send=async()=>{};
     assert.equal((await call(D,null,200,own)).document.published,true);
     assert.equal((await call(D,null,200,own)).document.canReview,false);
     await call(R,approval,403,own);
+    // Cancel a pending upload, never a published copy or another user's work.
+    const cancel = (id, expected, version=null) =>
+      call(R, {cancelUpload:true,version}, expected, id, "", "DELETE");
+    actor.id=doctor;
+    await cancel(own,409);
+    const fork=(await call(V,fd,201,own)).id;
+    await pg.query("update documents set status='pending_review' where id=$1",[fork]);
+    actor.id=peer;
+    await cancel(fork,409);
+    actor.id=doctor;
+    await pg.query("insert into review_drafts(document_id,user_id,edits) values($1,$2,$3)",[fork,head,'{"unit":"protected"}']);
+    await cancel(fork,409);
+    await pg.query("delete from review_drafts where document_id=$1",[fork]);
+    await cancel(fork,200);
+    await cancel(fork,409);
+    assert.equal((await pg.query("select storage_key from archive_cleanup where document_id=$1",[fork])).rows[0].storage_key,null);
+    assert.equal((await call(D,null,200,own)).document.published,true);
+    const cancelTarget=randomUUID();
+    await pg.query("insert into documents(id,file_name,file_type,file_size,storage_path,status,uploaded_by) values($1,'cancel.pdf','application/pdf',20,'documents/cancel.pdf','processing',$2)",[cancelTarget,doctor]);
+    await pg.query("insert into document_programs(document_id,program_id) values($1,$2),($1,$3)",[cancelTarget,p,second]);
+    await cancel(cancelTarget,409);
+    await pg.query("update documents set status='pending_review' where id=$1",[cancelTarget]);
+    const cancelDraft=(await pg.query("insert into review_drafts(document_id,user_id,edits) values($1,$2,$3) returning updated_at::text as version",[cancelTarget,doctor,'{"unit":"edited"}'])).rows[0];
+    await cancel(cancelTarget,409);
+    await cancel(cancelTarget,200,cancelDraft.version);
+    assert.ok(!(await queue()).some(item=>item.id===cancelTarget));
+    assert.equal((await pg.query("select storage_key from archive_cleanup where document_id=$1",[cancelTarget])).rows[0].storage_key,"documents/cancel.pdf");
+    assert.equal((await pg.query("select * from review_drafts where document_id=$1",[cancelTarget])).rows.length,0);
     console.log("Archive API tests passed");
     await pg.close();
   })().catch((e) => {

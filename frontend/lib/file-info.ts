@@ -1,15 +1,11 @@
 import { z } from "zod";
+import { academicYear } from "./upload-suggestions";
 const field = z.string().trim().max(120).optional();
 export const metadataSchema = z.object({
   type: field,
   reference: field,
   keywords: z.string().trim().max(400).optional(),
-  year: z
-    .string()
-    .regex(/^20\d{2}-20\d{2}$/)
-    .refine((s) => Number(s.slice(0, 4)) + 1 === Number(s.slice(5)))
-    .or(z.literal(""))
-    .optional(),
+  year: z.string().transform(academicYear).pipe(z.string()).optional(),
   term: z.enum(["", "1", "2", "3"]).optional(),
 });
 const types: Record<string, string> = {

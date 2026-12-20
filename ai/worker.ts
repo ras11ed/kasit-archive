@@ -25,7 +25,8 @@ import { embeddingProvider } from "./rag/embeddings.ts";
 import { fillDocumentVectors } from "./rag/embedding-store.ts";
 import type { IndexDocumentInput } from "./rag/types.ts";
 import { answerFromStatistics } from "./analytics/agent.ts";
-import { loadRecords, readMetricRecords, saveRecords } from "./analytics/records-store.ts";
+import { answerFromEnrollment } from "./analytics/enrollment-csv.ts";
+import { loadRecords, readAnalytics, saveRecords } from "./analytics/records-store.ts";
 import { env } from "./env.ts";
 import { persist, restore, removeStoredResults } from "./results-store.ts";
 
@@ -113,9 +114,9 @@ async function indexStatistics(documentId: string) {
     const folder = await resultFolder(documentId);
     const accepted = folder && (await acceptedFile(folder));
     if (!accepted) throw new Error("No accepted result for this document.");
-    const records = await readMetricRecords(accepted);
-    await saveRecords(sql, documentId, records);
-    console.log(`[${documentId}] ${records.length} statistics records`);
+    const { records, enrollment } = await readAnalytics(accepted);
+    await saveRecords(sql, documentId, [...records, ...enrollment]);
+    console.log(`[${documentId}] ${records.length} statistics records, ${enrollment.length} enrollment tables`);
   } catch (error) {
     console.error(`[${documentId}] statistics were not saved`, error);
   }
@@ -309,12 +310,15 @@ async function ask(body: unknown) {
   const conversation = withConversation(input.question, history);
 
   try {
+    const enrollment = await answerFromEnrollment(sql, input.question, documentIds);
+    if (enrollment) return enrollment;
+
     const statistics = await answerFromStatistics(
       input.question, await loadRecords(sql, documentIds), documentIds, conversation
     );
     if (statistics) return statistics;
-  } catch (error) {
-    console.error("Statistics are unavailable; searching documents instead.", error);
+  } catch {
+    console.error("Statistics are unavailable; searching documents instead.");
   }
 
   try {

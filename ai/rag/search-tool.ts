@@ -20,33 +20,17 @@ export const searchToolDeclaration = {
   },
 };
 
-// التنفيذ الفعلي للأداة.
-export async function executeDocumentSearch(
-  args: unknown,
-  allowedDocumentIds: string[]
-) {
-  if (
-    typeof args !== "object" ||
-    args === null ||
-    Array.isArray(args)
-  ) {
-    throw new Error("معاملات البحث غير صالحة.");
-  }
+export function isSearchQuery(args: unknown): args is { query: string } {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return false;
+  const { query } = args as Record<string, unknown>;
+  return Object.keys(args).length === 1 && typeof query === "string" &&
+    !!query.trim() && query.length <= 1000;
+}
 
-  const values = args as Record<string, unknown>;
-
-  // الوكيل مسموح له إرسال query فقط.
-  if (
-    Object.keys(values).some(key => key !== "query") ||
-    typeof values.query !== "string" ||
-    !values.query.trim() ||
-    values.query.length > 1000
-  ) {
-    throw new Error("أداة البحث تقبل query صالحًا فقط.");
-  }
-
+export async function executeDocumentSearch(args: unknown, allowedDocumentIds: string[]) {
+  if (!isSearchQuery(args)) throw new Error("أداة البحث تقبل query صالحًا فقط.");
   const hits = await searchDocuments(
-    values.query,
+    args.query,
     allowedDocumentIds,
     6
   );
