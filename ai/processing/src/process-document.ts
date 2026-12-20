@@ -3,13 +3,15 @@ import {
   type PdfInput,
   type PdfLimits,
 } from "./inspect-pdf.js";
-import type { OcrPage, OcrProvider } from "./ocr-provider.js";
+import { prepareTableScan, type TableGrid } from "./table-scan.js";
+import type { ImageOcrProvider, OcrPage, OcrProvider } from "./ocr-provider.js";
 import { materializeTables } from "./materialize-tables.js";
 import {
   materializeFigureAnnotations,
 } from "./figure-annotations.js";
 import { assessOcrDocument } from "./assess-ocr-review.js";
 import {
+  openPdf,
   buildNativeTableDraft,
   findPdfTableRanges,
   groupPdfTextRows,
@@ -25,7 +27,7 @@ export type PdfOcrMode = "native_only" | "missing_text" | "all_pages";
 export interface ProcessingOptions {
   limits: PdfLimits;
   ocrMode: PdfOcrMode;
-  ocrProvider?: OcrProvider;
+  ocrProvider?: OcrProvider & Partial<ImageOcrProvider>;
   reviewThreshold?: number;
 }
 
@@ -78,6 +80,24 @@ function compareNativeTableColumns(previous: NativeDraft, current: NativeDraft) 
   };
 }
 
+async function* scanPdfTables(data: Uint8Array, pages: number[]) {
+  const task = openPdf(new Uint8Array(data));
+  try {
+    const pdf = await task.promise.catch(() => null);
+    if (!pdf) return;
+    for (const pageNumber of pages) {
+      // Local rendering errors leave the page in the original PDF batch.
+      const page = await pdf.getPage(pageNumber).catch(() => null);
+      if (!page) continue;
+      const scan = await prepareTableScan(page).catch(() => undefined);
+      page.cleanup();
+      if (scan) yield { pageNumber, ...scan };
+    }
+  } finally {
+    await task.destroy();
+  }
+}
+
 export async function processPdfDocument(
   input: PdfInput,
   options: ProcessingOptions,
@@ -109,8 +129,8 @@ export async function processPdfDocument(
         ? inspected.pages.map(page => page.pageNumber)
         : inspected.ocrRequiredPages;
 
-  const ocrPages = new Map<number, OcrPage>();
-  let ocrModel: string | null = null;
+  const ocrPages = new Map<number, OcrPage & { model: string | null }>();
+  const grids = new Map<number, TableGrid>();
   let ocrProviderName: string | null = null;
 
   if (requestedPages.length > 0) {
@@ -122,11 +142,31 @@ export async function processPdfDocument(
       );
     }
 
-    const result = await provider.extractPdf({
+    // Only enhanced scans leave the original PDF batch. Never retry a provider call.
+    const remaining = new Set(requestedPages);
+    const enhanced: (OcrPage & { model: string | null })[] = [];
+    if (provider.extractImage) {
+      for await (const { pageNumber, grid, png } of scanPdfTables(input.data, requestedPages)) {
+        grids.set(pageNumber, grid);
+        if (!png || png.length > options.limits.maxFileBytes) continue;
+        const image = await provider.extractImage({
+          fileName: `${input.fileName}-${pageNumber}.png`, mimeType: "image/png", data: png,
+        });
+        if (!Array.isArray(image.pages) || image.pages.length !== 1 ||
+            image.pages[0]?.pageNumber !== 1 ||
+            (image.model !== null && typeof image.model !== "string")) {
+          throw new Error("Invalid image OCR response.");
+        }
+        enhanced.push({ ...image.pages[0], pageNumber, model: image.model });
+        remaining.delete(pageNumber);
+      }
+    }
+
+    const result = remaining.size ? await provider.extractPdf({
       fileName: input.fileName,
       data: new Uint8Array(input.data),
-      pageNumbers: requestedPages,
-    });
+      pageNumbers: [...remaining],
+    }) : { pages: [], model: null };
 
     if (
       !Array.isArray(result.pages) ||
@@ -137,7 +177,8 @@ export async function processPdfDocument(
 
     const expectedPages = new Set(requestedPages);
 
-    for (const page of result.pages) {
+    const original = result.pages.map(page => ({ ...page, model: result.model }));
+    for (const page of [...original, ...enhanced]) {
       if (
         !Number.isInteger(page.pageNumber) ||
         !expectedPages.has(page.pageNumber) ||
@@ -158,7 +199,6 @@ export async function processPdfDocument(
       throw new Error("The OCR provider did not return all requested pages.");
     }
 
-    ocrModel = result.model;
     ocrProviderName = provider.name;
   }
 
@@ -213,6 +253,7 @@ export async function processPdfDocument(
       contentFormat: ocrPage && !fallback ? "markdown" : "plain_text",
       markdown: content,
       tableValidation,
+      ...(grids.has(nativePage.pageNumber) && { tableGrid: grids.get(nativePage.pageNumber) }),
       ...(nativeTextRows.length > 0 && {
         nativeTextRows,
         nativeTableRanges,
@@ -225,7 +266,7 @@ export async function processPdfDocument(
       rawMarkdown: ocrPage?.markdown ?? null,
       figureAnnotations: figures.annotations,
       provider: ocrPage ? ocrProviderName : inspected.parser.name,
-      model: ocrPage ? ocrModel : null,
+      model: ocrPage?.model ?? null,
       tables: ocrPage?.tables ?? [],
       blocks: ocrPage?.blocks ?? [],
       dimensions: ocrPage?.dimensions ?? null,
