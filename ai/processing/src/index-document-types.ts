@@ -1,3 +1,5 @@
+export const TABLE_PREFIX = "جدول — caption عنوان الجدول، وrows صفوف الخلايا بالترتيب الأصلي:";
+
 export interface DocumentSection {
   text: string;
   location: string;
