@@ -170,8 +170,10 @@ test("E5 migration, scoped Mistral backfill, search, retry and purge", async (t)
     export function pipeline(task, model) {
       if (model !== 'Xenova/multilingual-e5-small') throw Error('Unexpected E5 model');
       return Object.assign(async input => {
-        if (input !== 'passage: B' && input !== 'query: B') throw Error('Unexpected input');
-        return {data: Array(384).fill(1)};
+        if (input === 'passage: B' || input === 'query: B') return {data: Array(384).fill(1)};
+        if (!input.startsWith('passage: ')) throw Error('Unexpected input');
+        const right = /Library|Books/.test(input);
+        return {data: Array.from({length: 384}, (_, i) => Number(i === (right ? 1 : 0)))};
       }, {tokenizer: async () => ({input_ids:{dims:[1,4]}})});
     }
   `;
@@ -190,6 +192,22 @@ test("E5 migration, scoped Mistral backfill, search, retry and purge", async (t)
   assert.deepEqual(await backfill(sql, rollback), { missing: 1, written: 1 });
   assert.deepEqual(await backfill(sql, rollback), { missing: 0, written: 0 });
   assert.equal((await searchDocuments("B", [fresh]))[0].text, "B");
+  const semanticId = "00000000-0000-4000-a000-000000000005";
+  const groups = ["Enrollment", "Registration", "Library", "Books"]
+    .map((word) => word + " word".repeat(45) + ". ");
+  const semantic = await indexDocument({
+    documentId: semanticId, fileName: "semantic.pdf",
+    sections: [{ text: groups.join(""), location: "7" }],
+  });
+  assert.equal(semantic.chunksCount, 2);
+  const indexed = await pg.query(
+    "SELECT content, location, vector_dims(embedding) AS dims, embedding_mistral IS NULL AS no_mistral, embedding_bge_m3 IS NULL AS no_bge FROM rag_chunks WHERE document_id=$1 ORDER BY chunk_index",
+    [semanticId],
+  );
+  assert.deepEqual(indexed.rows, [
+    { content: groups[0] + groups[1], location: "7", dims: 384, no_mistral: true, no_bge: true },
+    { content: (groups[2] + groups[3]).trimEnd(), location: "7", dims: 384, no_mistral: true, no_bge: true },
+  ]);
   assert.equal(requests.length, paidCalls);
   process.env.EMBEDDING_PROVIDER = "mistral";
   assert.equal((await searchDocuments("B", [fresh]))[0].score, 1);

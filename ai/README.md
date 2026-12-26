@@ -42,6 +42,22 @@ Backfill adds missing vectors in the other column. The worker checks for
 missing vectors before searching the selected documents, including documents
 restored after a switch. An incomplete scope produces an explicit error.
 
+### Semantic and table-aware chunking
+
+Both providers use paragraph and sentence boundaries for approved prose. Long
+paragraphs can use up to 64 extra embedding inputs per document to locate
+topic changes with the selected provider (Mistral probe inputs may be billed).
+The maximum chunk size remains 800 characters, with 120-character overlap
+when splitting long passages. Table rows retain their labels, hierarchical
+column headings, and source locations; merged numeric cells are not duplicated.
+CSV and Excel retain cell addresses and available formulas. Unsupported tables
+fall back to source text. E5's 512-token input guard remains in force.
+
+Backfill fills missing vectors for existing chunks; it does not change their
+boundaries. To apply the improved chunking to an existing document, create
+a revision from approved content and complete review to build a fresh index.
+This requires no rerun of OCR solely for rechunking.
+
 ### Switch an existing archive
 
 Use Node 24 in `ai/`. Run the following on a test database first. Apply the
@@ -90,7 +106,7 @@ still determine whether live generation can run.
 
 `worker.ts` connects this to the chat. When a document is indexed, `analytics/extract-records.ts`
 reads student counts from the human-approved tables and `analytics/records-store.ts` saves them
-in `analytics_records`. `/ask` loads the records of the permitted documents and tries
+in `analytics_records`. The table layout parser also saves separate reviewed structural records (`table_layout_v1`) containing column paths and source positions. `/ask` loads the records of the permitted documents and tries
 `answerFromStatistics` first; everything else, and any analytics failure, goes to `runAgent`.
 
 `npm run setup:rag` creates `analytics_records`; run it again on databases set up earlier.
