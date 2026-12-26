@@ -40,7 +40,10 @@ override PORT. The public health check is GET /health.
 
 Set DATABASE_URL, MISTRAL_API_KEY and AI_SERVICE_TOKEN in the worker secret
 store. Use the same Neon database as the web app and a strong random token
-shared only with the web backend. The embedding model downloads on first use.
+shared only with the web backend. Local BGE-M3 downloads its Q8 model on first use.
+Allow space for the approximately 570 MB model file plus tokenizer and runtime
+memory. For existing archives follow the [index migration](../ai/README.md#upgrading-an-existing-archive)
+before switching workers.
 Copy any existing ai/results document directories to /data/results over a
 private channel before switching over. Stop local processing and allow jobs
 to finish before starting the hosted worker. Startup marks interrupted

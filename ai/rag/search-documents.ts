@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { neon } from "@neondatabase/serverless";
-import { embedText, embeddingProvider } from "./embeddings";
-import { knownIndex, vectorColumn } from "./embedding-store";
+import { embedText } from "./embeddings";
+import { knownIndex } from "./embedding-store";
 
 export interface SearchHit {
   chunkId: string;
@@ -35,22 +35,19 @@ export async function searchDocuments(
   }
 
   const sql = neon(databaseUrl);
-  const provider = embeddingProvider();
-  const column = vectorColumn(sql, provider);
-  // Fail before a paid query if a provider switch would silently omit part
-  // of the permitted archive, including a previously withdrawn document.
+  // Never silently skip older documents that still need BGE-M3 vectors.
   const [missing] = await sql`
     SELECT 1 FROM unnest(${documentIds}::uuid[]) AS allowed(id)
     LEFT JOIN rag_documents d ON d.id = allowed.id AND ${knownIndex(sql)}
     LEFT JOIN rag_chunks c ON c.document_id = d.id
-    WHERE c.${column} IS NULL LIMIT 1
+    WHERE c.embedding_bge_m3 IS NULL LIMIT 1
   `;
   if (missing) {
     throw new Error(
       "فهرس البحث غير مكتمل للوثائق المحددة. Search index incomplete for the selected documents.",
     );
   }
-  const vectorText = JSON.stringify(await embedText(question, "query", provider));
+  const vectorText = JSON.stringify(await embedText(question));
 
   const rows = await sql`
     WITH hits AS (
@@ -60,12 +57,12 @@ export async function searchDocuments(
       d.file_name AS "fileName",
       c.location,
       c.content AS text, c.chunk_index,
-      1 - (c.${column} <=> ${vectorText}::vector) AS score
+      1 - (c.embedding_bge_m3 <=> ${vectorText}::vector) AS score
     FROM rag_chunks c
     JOIN rag_documents d ON d.id = c.document_id
     WHERE ${knownIndex(sql)}
-      AND d.id = ANY(${documentIds}::uuid[]) AND c.${column} IS NOT NULL
-    ORDER BY c.${column} <=> ${vectorText}::vector
+      AND d.id = ANY(${documentIds}::uuid[]) AND c.embedding_bge_m3 IS NOT NULL
+    ORDER BY c.embedding_bge_m3 <=> ${vectorText}::vector
     LIMIT ${topK}
     )
     SELECT h.*, intro.content AS opening FROM hits h

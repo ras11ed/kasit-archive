@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AcceptedDocument, AcceptedUnit } from "../src/accept-document.js";
 import { buildIndexDocumentInput } from "../src/build-index-document.js";
+import { extractContentBlocks } from "../src/extract-content-blocks.js";
 import { contentHash, type ContentReference } from "../src/reviewable-document.js";
 
 // Conversion fixtures only. File integrity and review completion are tested
@@ -186,4 +187,20 @@ test("continues interpreting OCR Markdown correctly", () => {
     input.sections[0].text,
     "عنوان\n\nنص OCR",
   );
+});
+
+test("indexing preserves explicit heading levels without changing analytics text or cells", () => {
+  const page = unit("page-1", { kind: "pdf_page", pageNumber: 1 }, "markdown",
+    "# القبول\n\n## **شروط** التسجيل\n\nالتفاصيل");
+  const pdf = buildIndexDocumentInput(document("pdf", [page]));
+  assert.equal(pdf.sections[0].text, "# القبول\n\n## شروط التسجيل\n\nالتفاصيل");
+  assert.deepEqual(extractContentBlocks(page).map(block => block.text), [
+    "القبول", "شروط التسجيل", "التفاصيل",
+  ]);
+
+  const body = unit("body", { kind: "document_body" }, "html",
+    "<article><h3>Dates</h3><h6>May</h6><table><tr><th><h4>Day</h4></th></tr></table></article>");
+  const docx = buildIndexDocumentInput(document("docx", [body]));
+  assert.match(docx.sections[0].text, /^### Dates\n\n###### May\n\n/);
+  assert.match(docx.sections[0].text, /"text":"Day","isHeader":true/);
 });

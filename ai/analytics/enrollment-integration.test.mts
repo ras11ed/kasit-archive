@@ -63,9 +63,13 @@ test('new CSV and Excel through extraction, approval, analytics storage and scop
       dir,
     );
     const approved = await completeStoredReview(saved.outputDirectory, { reviewerName: 'Reviewer' });
-    const { records, enrollment } = await readAnalytics(approved.acceptedPath);
+    const { records, enrollment, structured } = await readAnalytics(approved.acceptedPath);
     assert.equal(enrollment.length, 1);
-    await saveRecords(sql, documentId, [...records, ...enrollment]);
+    assert.equal(structured.length, 1);
+    await saveRecords(sql, documentId, [...records, ...enrollment, ...structured]);
+    const layouts = await pg.query("SELECT record FROM analytics_records WHERE document_id=$1 AND record->>'metric'='table_layout_v1'", [documentId]);
+    assert.equal(layouts.rows.length, 1);
+    assert.deepEqual(layouts.rows[0], {record: JSON.parse(JSON.stringify(structured[0]))});
     assert.equal((await loadRecords(sql, [documentId])).length, records.length);
   };
   await upload(

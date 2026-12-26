@@ -1,17 +1,13 @@
 import type { NeonQueryFunction } from "@neondatabase/serverless";
-import { embedTexts, modelFor, type EmbeddingProvider } from "./embeddings";
+import { EMBEDDING_MODEL, embedTexts } from "./embeddings";
 
 type Sql = NeonQueryFunction<false, false>;
 
-// These SQL fragments are fixed identifiers. Never interpolate a provider string as SQL.
-export function vectorColumn(sql: Sql, provider: EmbeddingProvider) {
-  return provider === "mistral" ? sql`embedding_mistral` : sql`embedding`;
-}
-
-// embedding_model records which model created the original index. A backfill
-// can add the other vector without changing that history or the document status.
+// embedding_model records the model that created the original chunks.
+// Historical names only identify documents eligible for BGE-M3 backfill.
 export function knownIndex(sql: Sql) {
-  return sql`d.status = 'indexed' AND d.embedding_model IN (${modelFor("e5")}, ${modelFor("mistral")})`;
+  return sql`d.status = 'indexed' AND d.embedding_model IN
+    (${EMBEDDING_MODEL}, 'Xenova/multilingual-e5-small', 'mistral-embed')`;
 }
 
 type Scope = { viewer: string } | { indexingJob: true };
@@ -19,10 +15,8 @@ type Scope = { viewer: string } | { indexingJob: true };
 export async function fillDocumentVectors(
   sql: Sql,
   documentId: string,
-  provider: EmbeddingProvider,
   scope: Scope,
 ) {
-  const column = vectorColumn(sql, provider);
   // A worker retry has already reached indexAccepted. It is not published
   // during indexing. The separate CLI may only read currently published text.
   const allowed =
@@ -32,18 +26,14 @@ export async function fillDocumentVectors(
       : sql`EXISTS (SELECT 1 FROM documents WHERE id = d.id AND status = 'indexing')`;
   const eligible = sql`d.id = ${documentId}::uuid AND ${knownIndex(sql)} AND ${allowed}`;
   const rows = await sql`
-    SELECT c.id, c.content, c.${column} IS NULL AS missing
+    SELECT c.id, c.content, c.embedding_bge_m3 IS NULL AS missing
     FROM rag_chunks c JOIN rag_documents d ON d.id = c.document_id
     WHERE ${eligible} ORDER BY c.chunk_index
   `;
   if (!rows.length) throw new Error("No eligible indexed chunks for this document.");
   const pending = rows.filter((row) => row.missing);
   if (!pending.length) return 0;
-  const vectors = await embedTexts(
-    pending.map((row) => row.content),
-    "document",
-    provider,
-  );
+  const vectors = await embedTexts(pending.map((row) => row.content));
   const updates = pending.map((row, i) => ({
     id: row.id,
     content: row.content,
@@ -58,10 +48,10 @@ export async function fillDocumentVectors(
       FROM rag_chunks c JOIN rag_documents d ON d.id = c.document_id
       JOIN jsonb_to_recordset(${JSON.stringify(updates)}::jsonb)
         AS v(id uuid, content text, value text) ON c.id = v.id AND c.content = v.content
-      WHERE ${eligible} AND c.${column} IS NULL
+      WHERE ${eligible} AND c.embedding_bge_m3 IS NULL
       FOR UPDATE OF c
     )
-    UPDATE rag_chunks c SET ${column} = m.value::vector FROM matched m
+    UPDATE rag_chunks c SET embedding_bge_m3 = m.value::vector FROM matched m
     WHERE c.id = m.id AND (SELECT count(*) FROM matched) = ${pending.length}
     RETURNING c.id
   `;

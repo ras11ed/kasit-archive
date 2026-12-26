@@ -3,9 +3,8 @@ import { neon } from "@neondatabase/serverless";
 
 import type { IndexDocumentInput, IndexDocumentResult } from "./types";
 
-import { prepareChunks } from "./chunk-document";
-import { embeddingProvider, embedTexts, modelFor } from "./embeddings";
-import { vectorColumn } from "./embedding-store";
+import { prepareSemanticChunks } from "./chunk-document";
+import { EMBEDDING_MODEL, embedTexts } from "./embeddings";
 
 export async function indexDocument(input: IndexDocumentInput): Promise<IndexDocumentResult> {
   const databaseUrl = process.env.DATABASE_URL;
@@ -18,26 +17,17 @@ export async function indexDocument(input: IndexDocumentInput): Promise<IndexDoc
     throw new Error("اسم الملف مطلوب.");
   }
 
-  const chunks = prepareChunks(input);
+  const sql = neon(databaseUrl);
+  // Fail before loading the model if the schema has not yet been upgraded.
+  await sql`SELECT embedding_bge_m3 FROM rag_chunks LIMIT 0`;
+  const chunks = await prepareSemanticChunks(input, embedTexts);
 
   // حد أولي لمنع معالجة ملف ضخم بالخطأ.
   if (chunks.length > 300) {
     throw new Error("الوثيقة تجاوزت 300 مقطع؛ قسّميها لأجزاء أصغر.");
   }
 
-  // Finish all batches before opening the transaction. A failed batch leaves no partial index.
-  const provider = embeddingProvider();
-  const sql = neon(databaseUrl);
-  const column = vectorColumn(sql, provider);
-  if (provider === "mistral") {
-    // Catch an unapplied schema migration before sending text to a paid provider.
-    await sql`SELECT embedding_mistral FROM rag_chunks LIMIT 0`;
-  }
-  const vectors = await embedTexts(
-    chunks.map((chunk) => chunk.text),
-    "document",
-    provider,
-  );
+  const vectors = await embedTexts(chunks.map((chunk) => chunk.text));
 
   await sql.transaction([
     sql`
@@ -50,7 +40,7 @@ export async function indexDocument(input: IndexDocumentInput): Promise<IndexDoc
       VALUES (
         ${input.documentId}::uuid,
         ${input.fileName},
-        ${modelFor(provider)},
+        ${EMBEDDING_MODEL},
         'indexed'
       )
     `,
@@ -62,7 +52,7 @@ export async function indexDocument(input: IndexDocumentInput): Promise<IndexDoc
           chunk_index,
           content,
           location,
-          ${column}
+          embedding_bge_m3
         )
         VALUES (
           ${input.documentId}::uuid,
