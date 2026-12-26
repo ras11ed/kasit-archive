@@ -25,57 +25,53 @@ Before first database setup, enable pgvector in the intended Neon database:
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-### Embedding providers
+### Local embeddings and chunking
 
-Set `EMBEDDING_PROVIDER` in the AI worker environment. The selection applies to
-both indexing and search. Chat and OCR keep their own model settings.
+Indexing and search use only `Xenova/bge-m3` (CPU, ONNX Q8, 1024 dimensions,
+normalized CLS pooling and cosine distance). The model downloads on first use.
+Keep the model cache writable. Document and query embeddings run locally.
+Chat and OCR still use their own Mistral settings. Remove any obsolete
+`EMBEDDING_PROVIDER` setting from the worker environment.
 
-| Value | Model | Column on rag_chunks | Processing |
-| --- | --- | --- | --- |
-| `e5` (default) | `Xenova/multilingual-e5-small` | `embedding vector(384)` | Local CPU q8 after initial download. Normalized mean pooling and query/passage prefixes. |
-| `mistral` | `mistral-embed` | `embedding_mistral vector(1024)` | Sends approved chunk text and search queries to Mistral using the server's MISTRAL_API_KEY. Charges may apply. |
+Indexing follows the headings and paragraphs in approved content. Long prose
+uses cosine similarity between neighbouring sentence groups to find topic
+changes. A document can use up to 64 extra local embedding inputs for this.
+Remaining long passages split at sentence or word boundaries with an overlap
+of 120 characters. The upper limits are 800 characters per chunk and 300
+chunks per document.
 
-Both providers use the same 800-character chunks, 120-character overlap,
-300-chunk document limit and cosine distance. Each new document gets vectors
-for the selected provider. The original model stays in `rag_documents.embedding_model`.
-Backfill adds missing vectors in the other column. The worker checks for
-missing vectors before searching the selected documents, including documents
-restored after a switch. An incomplete scope produces an explicit error.
+Tables use a separate path. Rows carry their labels, parent headings, column
+paths and source locations. Merged numbers stay single observations. Related
+male, female and total rows share a chunk only when their counts agree. Wide
+rows split at field boundaries where possible. CSV and Excel retain cell
+addresses and available formulas. Unrecognized tables fall back to source text.
 
-### Switch an existing archive
+### Upgrading an existing archive
 
-Use Node 24 in `ai/`. Run the following on a test database first. Apply the
-archive migrations so that `archive_scope` exists. Confirm which database
-`DATABASE_URL` points to. Keep E5 active while preparing Mistral.
+Use Node 24 in `ai/`. Verify `DATABASE_URL` on a test database first.
+Apply archive migrations so that `archive_scope` exists. Pause old indexing
+workers before setup. The new constraint requires BGE-M3 for new writes.
 
-1. Run `npm run setup:rag`. This changes the configured database in a transaction.
-   It preserves E5 vectors, adds the Mistral column and requires at least one
-   vector per chunk. It can lock the chunks table during validation.
-2. Preview with an authorized archive user's UUID. For a pilot, add
-   `--document DOCUMENT_UUID`. These commands are for trusted database
-   operators. The viewer ID scopes the job to current, published documents
-   visible to that user. Authentication is handled separately by the operator environment.
+1. Run `npm run setup:rag`. It adds `embedding_bge_m3 vector(1024)` in a
+   transaction. It preserves existing vectors and chunk IDs. Older vectors
+   cannot serve BGE-M3 queries even when their dimensions match.
+2. Preview the missing vectors for an authorized user. Use
+   `--document DOCUMENT_UUID` to pilot one published document.
 
 ```sh
-npm run embeddings:backfill -- --provider mistral --viewer USER_UUID
+npm run embeddings:backfill -- --viewer USER_UUID
 ```
 
-3. After reviewing the scope and confirming that external processing is permitted,
-   add `--apply` to the same command. This step sends missing chunks to Mistral
-   in batches of up to 16 and writes each completed document atomically. It
-   preserves chunk IDs, text, locations, approvals and analytics. It does not
-   rerun OCR. On interruption, preview again and resume. A request that timed
-   out may have been billed. Avoid running overlapping jobs.
-4. Check every intended program's coverage. Pause indexing briefly for a final
-   preview, including any new approvals or restorations. Once missing counts
-   are zero, set `EMBEDDING_PROVIDER=mistral` and restart the worker. Check an
-   Arabic query, an English query, citations and access scope before resuming.
+3. Add `--apply` to process that scope locally and write completed documents
+   atomically. The command preserves the original index model metadata,
+   text and locations. Retry a partial run with the same arguments.
+4. Recheck coverage for all intended programs and any restored documents.
+   Search rejects incomplete scopes. Start the updated worker once coverage
+   is complete and verify a search and its citations.
 
-To revert, repeat the preview and apply steps with `--provider e5` while Mistral
-remains active. New Mistral-only chunks must fit E5's 512-token limit including
-the prefix. If a chunk exceeds it, leave the current provider active and resolve
-that document first. Switch back to `EMBEDDING_PROVIDER=e5` only after verifying
-coverage. No vector columns need to be deleted.
+Backfill uses existing chunk text. To apply new chunk boundaries to an older
+document, create a revision from its accepted content and complete review so
+the new version gets a fresh index. No OCR rerun is needed for that workflow.
 
 ### Chat
 
@@ -90,8 +86,11 @@ still determine whether live generation can run.
 
 `worker.ts` connects this to the chat. When a document is indexed, `analytics/extract-records.ts`
 reads student counts from the human-approved tables and `analytics/records-store.ts` saves them
-in `analytics_records`. `/ask` loads the records of the permitted documents and tries
-`answerFromStatistics` first; everything else, and any analytics failure, goes to `runAgent`.
+in `analytics_records`. The same table layout parser supplies row-aware search
+chunks and separate `table_layout_v1` records for reviewed grids with up to
+100,000 positions. These records retain column paths, source positions and
+group labels. They are separate from validated numeric metrics. The chat checks
+`answerFromEnrollment`, then `answerFromStatistics`, then document search.
 
 `npm run setup:rag` creates `analytics_records`; run it again on databases set up earlier.
 Documents indexed before the table existed have no records until they are indexed again.
