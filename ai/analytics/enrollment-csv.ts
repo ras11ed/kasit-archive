@@ -38,6 +38,22 @@ function cells(chunks: Chunk[]) {
   return rows;
 }
 
+// Only match whole program names. Keep the label, grouping and references
+// from the approved table, including ambiguity when multiple rows match.
+const academicNames = new Map<string, string>([
+  ['data science', 'علم البيانات'],
+  ['computer science', 'علم الحاسوب'],
+  ['artificial intelligence', 'الذكاء الاصطناعي'],
+  ['cybersecurity', 'الامن السيبراني'],
+  ['computer information systems', 'نظم المعلومات الحاسوبيه'],
+  ['information technology', 'تكنولوجيا المعلومات'],
+  ['business information technology', 'تكنولوجيا معلومات الاعمال'],
+]);
+function nameKey(value: string) {
+  const key = normalize(value);
+  return academicNames.get(key) ?? key;
+}
+
 function countIntent(question: string) {
   const raw = normalize(question)
     .replace(/^(?:(?:لو سمحت|بدي|اعطيني|اعطني|هات|احكيلي|ممكن|please|show me) )+/, '')
@@ -62,20 +78,24 @@ function countIntent(question: string) {
     return { allMajors: true, year: period } as const;
   }
   const match =
-    /^(?:how many students|student count|number of students) (?:in |for )?(?:the )?(?:(major|program|department) )?(.+)$/.exec(
+    /^(?:how many students(?: are)?(?: enrolled)?|student count|number of students) (?:in |for )?(?:the )?(?:(major|program|department)(?: of)? )?(.+)$/.exec(
       text,
     ) ??
     /^(?:ما |شو |كم )?(?:عدد|اعداد|كم) (?:ال)?(?:طلاب|طلبه|طالب)(?: في| ب)? (?:ب?(تخصص|برنامج|قسم) )?(.+)$/.exec(
       text,
     );
   if (!match) return;
-  const name = match[2].trim();
+  const suffix = / (major|program|department)$/.exec(match[2]);
+  if (suffix && match[1]) return;
+  const kind = match[1] ?? suffix?.[1];
+  const name = nameKey(match[2].slice(0, suffix?.index));
+  if (!name) return;
   return {
     allMajors: false,
     year: period,
     name,
-    department: match[1] === 'قسم' || match[1] === 'department',
-    explicit: Boolean(match[1]),
+    department: kind === 'قسم' || kind === 'department',
+    explicit: Boolean(kind),
   } as const;
 }
 
@@ -142,10 +162,10 @@ function report(
   const selected = intent.allMajors
     ? majors
     : (intent.department ? checks : majors).filter(
-        ([r]) => normalize(intent.department ? r.department : r.major) === intent.name,
+        ([r]) => nameKey(intent.department ? r.department : r.major) === intent.name,
       );
   if (!selected.length) return;
-  if (!intent.allMajors && !intent.explicit && entries.some((e) => normalize(e.department) === intent.name))
+  if (!intent.allMajors && !intent.explicit && entries.some((e) => nameKey(e.department) === intent.name))
     return missing('الاسم يطابق قسمًا وتخصصًا. هل تقصد مجموع القسم أم عدد طلبة التخصص؟');
   if (!intent.allMajors && selected.length > 1) return unclear();
   const result: Group[] = [];
@@ -290,7 +310,7 @@ export function enrollmentAnswer(
     const periods = new Map<string, Entry[]>();
     for (const row of table.entries) {
       if (intent.year && !row.period.startsWith(intent.year)) {
-        if (intent.allMajors || normalize(intent.department ? row.department : row.major) === intent.name) {
+        if (intent.allMajors || nameKey(intent.department ? row.department : row.major) === intent.name) {
           availablePeriods.add(row.period || 'تاريخ غير محدّد');
         }
         continue;

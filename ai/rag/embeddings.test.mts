@@ -21,7 +21,9 @@ function entry(index: number, value = 1) {
   return { index, embedding: Array<number>(1024).fill(value) };
 }
 
-test("E5 is the default and provider changes are read at call time", () => {
+test("Mistral is the default and an explicit E5 override stays local", () => {
+  assert.equal(embeddingProvider(), "mistral");
+  process.env.EMBEDDING_PROVIDER = "e5";
   assert.equal(embeddingProvider(), "e5");
   assert.equal(modelFor("e5"), "Xenova/multilingual-e5-small");
   process.env.EMBEDDING_PROVIDER = "mistral";
@@ -32,7 +34,6 @@ test("E5 is the default and provider changes are read at call time", () => {
 });
 
 test("Mistral takes raw query text and returns one 1024-dimensional vector", async (t) => {
-  process.env.EMBEDDING_PROVIDER = "mistral";
   const question = "كم عدد الطلاب؟";
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.equal(url, "https://api.mistral.ai/v1/embeddings");

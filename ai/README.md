@@ -32,8 +32,8 @@ both indexing and search. Chat and OCR keep their own model settings.
 
 | Value | Model | Column on rag_chunks | Processing |
 | --- | --- | --- | --- |
-| `e5` (default) | `Xenova/multilingual-e5-small` | `embedding vector(384)` | Local CPU q8 after initial download. Normalized mean pooling and query/passage prefixes. |
-| `mistral` | `mistral-embed` | `embedding_mistral vector(1024)` | Sends approved chunk text and search queries to Mistral using the server's MISTRAL_API_KEY. Charges may apply. |
+| `e5` | `Xenova/multilingual-e5-small` | `embedding vector(384)` | Local CPU q8 after initial download. Normalized mean pooling and query/passage prefixes. |
+| `mistral` (default) | `mistral-embed` | `embedding_mistral vector(1024)` | Sends approved chunk text and search queries to Mistral using the server's MISTRAL_API_KEY. Charges may apply. |
 
 Both providers use the same 800-character chunks, 120-character overlap,
 300-chunk document limit and cosine distance. Each new document gets vectors
@@ -62,7 +62,8 @@ This requires no rerun of OCR solely for rechunking.
 
 Use Node 24 in `ai/`. Run the following on a test database first. Apply the
 archive migrations so that `archive_scope` exists. Confirm which database
-`DATABASE_URL` points to. Keep E5 active while preparing Mistral.
+`DATABASE_URL` points to. On an existing E5 archive, set `EMBEDDING_PROVIDER=e5`
+explicitly before updating the worker and keep it set until the Mistral preview reports zero missing vectors.
 
 1. Run `npm run setup:rag`. This changes the configured database in a transaction.
    It preserves E5 vectors, adds the Mistral column and requires at least one

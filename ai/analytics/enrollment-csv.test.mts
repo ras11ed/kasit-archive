@@ -46,6 +46,19 @@ test('counts only the requested major across overlapping chunks with one citatio
   assert.equal(enrollmentAnswer('عدد طلاب علم البيانات السنة الثانية', chunks, ['first']), undefined);
 });
 
+test('English enrollment questions use exact Arabic labels and retain source cells', () => {
+  for (const q of ['How many students are in Data Science?', 'How many students are enrolled in the Data Science program?']) {
+    const result = enrollmentAnswer(q, fixture(), ['first']);
+    assert.equal(result?.status, 'answered');
+    assert.match(result!.answer, /\*\*15\*\*/);
+    assert.equal(result!.sources[0].location, 'CSV · F2، F3، F4');
+    assert.equal(enrollmentAnswer(q, fixture(), ['other']), undefined);
+  }
+  const dept = enrollmentAnswer('Student count for the Department of Artificial Intelligence', fixture(), ['first']);
+  assert.match(dept!.answer, /\*\*40\*\*/);
+  assert.equal(enrollmentAnswer('How many students are in Data Science and AI?', fixture(), ['first']), undefined);
+});
+
 test('scope, conflicts, missing cells and duplicates never inflate a result', () => {
   assert.equal(enrollmentAnswer(question, fixture(), ['other']), undefined);
   for (const rows of [

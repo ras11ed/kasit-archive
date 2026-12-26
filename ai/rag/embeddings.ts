@@ -7,7 +7,7 @@ const E5_MODEL = "Xenova/multilingual-e5-small";
 const E5_DIMENSIONS = 384;
 
 export function embeddingProvider(): EmbeddingProvider {
-  const provider = process.env.EMBEDDING_PROVIDER ?? "e5";
+  const provider = process.env.EMBEDDING_PROVIDER ?? "mistral";
   if (provider === "e5" || provider === "mistral") return provider;
   throw new Error("EMBEDDING_PROVIDER must be e5 or mistral.");
 }
