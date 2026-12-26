@@ -455,12 +455,7 @@ function ReviewEditor({
                         (unit.reasons.length > 0 ||
                           (unit.score !== null && unit.score < 0.85)) && (
                           <small className="text-amber-600">
-                            {unit.reasons.includes("table_grid_mismatch")
-                              ? t(
-                                  "راجع الجدول مع الأصل، قد تكون بعض الصفوف أو الأعمدة أو الخلايا ناقصة أو مدمجة.",
-                                  "Check the original table for missing or merged rows, columns or cells.",
-                                )
-                              : t("راجع الأصل", "Check original")}
+                            {t("راجع الأصل", "Check original")}
                           </small>
                         )}{" "}
                       {value !== unit.content && (

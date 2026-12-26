@@ -35,16 +35,6 @@ test('REG_STAT04 uses verified department subtotals and rejects incomplete or co
   assert.match(result!.answer, /المجموع 10 /);
   assert.equal(values([first]).length, 0);
   assert.equal(values([first, { ...last, approved: false }]).length, 0);
-  // Native review now keeps the subtotal headings in their source rows.
-  const embedded = structuredClone([first, last]);
-  for (const page of embedded) page.text = text.replace('مجموع القسم', '');
-  for (const row of [5, 13, 21]) embedded[0].grid[row][19] = 'مجموع القسم';
-  embedded[1].grid[1][19] = 'الذكاء الاصطناعي';
-  embedded[1].grid[8][19] = 'مجموع القسم';
-  embedded[1].grid[12][19] = 'مجموع الكلية';
-  assert.deepEqual(values(embedded), values([first, last]));
-  embedded[1].grid[8][19] = 'مجموع الكلية';
-  assert.equal(values(embedded).length, 0);
   last.grid.at(-1)![0] = '17';
   assert.equal(values([first, last]).length, 0);
 });

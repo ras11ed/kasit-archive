@@ -133,11 +133,8 @@ function renderNativeReviewTables(
       const loose: typeof row.labels = [];
 
       for (const piece of [...row.labels, ...row.unresolved]) {
-        // Section headings can extend beyond a column of shorter row labels.
-        const matches = bands.filter(b => row.headingY === row.y
-          ? piece.x < b.end && piece.x + piece.width > b.x
-          : piece.x >= b.x && piece.x + piece.width <= b.end);
-        if (matches.length === 1) slots[bands.indexOf(matches[0])].push(piece);
+        const slot = bands.findIndex(b => piece.x >= b.x && piece.x + piece.width <= b.end);
+        if (slot >= 0) slots[slot].push(piece);
         else loose.push(piece);
       }
 

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildNativeTableDraft, groupPdfTextRows, hasCompleteNumericTable } from "../src/extract-pdf.js";
 import { processFile } from "../src/process-file.js";
 import { createReviewableDocument, contentHash } from "../src/reviewable-document.js";
 import { parseReviewableDocument } from "../src/document-schemas.js";
@@ -84,29 +83,4 @@ test("native table suggestions survive as metadata without leaking through appro
   assert.match(exported.sections[0].text, /"text":"0"/);
   assert.match(exported.sections[0].text, /"text":""/);
   assert.equal(exported.sections[0].location, "صفحة 1");
-});
-
-test("a complete numeric table keeps offset headings in their own rows", async () => {
-  const result = await processFile({ documentId: "labels", fileName: "table.pdf", data: pdfFixture() }, {
-    ocrMode: "native_only",
-    limits: { maxFileBytes: 100000, maxPages: 2, maxImagePixels: 100000,
-      docx: { maxImages: 5, maxTotalImageBytes: 100000 },
-      xlsx: { maxSheets: 5, maxRowsPerSheet: 100, maxColumnsPerSheet: 20, maxCells: 1000 } },
-  });
-  if (result.kind !== "pdf") throw new Error("Expected PDF.");
-  const piece = (text: string, x: number, y: number) => ({ text, x, y, width: 15, height: 10 });
-  const cells = (y: number) => [0, 25, 50, 75, 100].map((x, i) =>
-    piece(y === 100 ? `س ${i+1}` : String(i), x, y));
-  const items = [...cells(100), piece("القسم", 152, 90), ...cells(80), piece("برنامج", 150, 80),
-    ...cells(70), piece("مجموع القسم", 162, 60), ...cells(50), ...cells(40)];
-  assert.equal(hasCompleteNumericTable(items), true);
-  assert.equal(hasCompleteNumericTable(items.slice(0, -1)), false);
-  assert.equal(hasCompleteNumericTable([piece("خ ط ة الب ر ن ام ج", 0, 120), ...items]), false);
-  const page = result.document.pages[0];
-  page.nativeTextRows = groupPdfTextRows(items);
-  page.nativeTableDrafts = [{ tableId: "page-1:table-1", reviewStatus: "pending_review",
-    ...buildNativeTableDraft(page.nativeTextRows, {headerRow: 1, lastRow: 7}) }];
-  const unit = createReviewableDocument(result, "table.pdf").units[0];
-  assert.match(unit.content, /<td>مجموع القسم<\/td><\/tr><tr><td>0<\/td>/);
-  assert.doesNotMatch(unit.content, /<p>مجموع القسم/);
 });

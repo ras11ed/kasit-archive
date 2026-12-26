@@ -52,19 +52,15 @@ async function hasLargeImage(page: PDFPageProxy) {
   return false;
 }
 
-export function openPdf(data: Uint8Array) {
-  return getDocument({
+export async function extractPdf(data: Uint8Array, documentId: string) {
+  if (!documentId.trim()) throw new Error("documentId must not be empty.");
+  const task = getDocument({
     data,
     useSystemFonts: true,
     verbosity: 0,
     standardFontDataUrl: `${pdfjsRoot.replaceAll("\\", "/")}/standard_fonts/`,
-    wasmUrl: `${pdfjsRoot.replaceAll("\\", "/")}/wasm/`,
   });
-}
 
-export async function extractPdf(data: Uint8Array, documentId: string) {
-  if (!documentId.trim()) throw new Error("documentId must not be empty.");
-  const task = openPdf(data);
   try {
     const pdf = await task.promise;
     const pages: PageResult[] = [];
@@ -103,10 +99,7 @@ export async function extractPdf(data: Uint8Array, documentId: string) {
             "str" in item ? item.str + (item.hasEOL ? "\n" : " ") : ""
           ).join("").trim();
           if (!result.text) result.flags.push("no_text_extracted");
-          else if (fragmentedArabic(result.text) &&
-              (!hasCompleteNumericTable(result.positionedText) || await hasLargeImage(page))) {
-            result.flags.push("fragmented_arabic");
-          }
+          else if (fragmentedArabic(result.text)) result.flags.push("fragmented_arabic");
           else if (result.text.length < 240 && await hasLargeImage(page)) {
             result.flags.push("image_with_sparse_text");
           }
@@ -365,28 +358,4 @@ export function buildNativeTableDraft(
     extraColumns,
     rows: body,
   };
-}
-
-// Repeated one-letter column captions can trigger the Arabic fragmentation
-// heuristic. Trust selectable text only for a complete, unambiguous matrix.
-export function hasCompleteNumericTable(items: PositionedPdfText[]) {
-  const rows = groupPdfTextRows(items);
-  const ranges = findPdfTableRanges(rows);
-  if (ranges.length !== 1) return false;
-  const range = ranges[0];
-  const draft = buildNativeTableDraft(rows, range);
-  if (draft.columns.length < 3) return false;
-  const prose = [...rows.slice(0, range.headerRow - 1), ...rows.slice(range.lastRow)]
-    .flatMap(row => row.items.map(item => item.text));
-  const labels = new Set<string>();
-  let count = 0;
-  for (const row of draft.rows) {
-    if (row.unresolved.length) return false;
-    for (const label of row.labels) labels.add(label.text);
-    if (row.headingY === row.y) continue;
-    if (!row.values.every(cell => cell.length === 1 && /^\p{Nd}+$/u.test(cell[0].text.trim()))) return false;
-    count++;
-  }
-  // Ignore repeated short labels in this check only. Preserve the source text.
-  return count >= 4 && !fragmentedArabic([...prose, ...labels].join(" "));
 }

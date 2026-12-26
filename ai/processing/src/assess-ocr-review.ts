@@ -1,8 +1,6 @@
-import { gridMismatch, type TableGrid } from "./table-scan.js";
 import type { OcrPage } from "./ocr-provider.js";
 
 type ReviewReason =
-  | "table_grid_mismatch"
   | "empty_text"
   | "human_review_required"
   | "missing_blocks"
@@ -50,12 +48,7 @@ function getContentScore(block: Record<string, unknown>) {
 
 type TableValidation = { tableId: string; status: "verified" | "unverified" | "invalid"; issues: readonly unknown[] };
 
-type ReviewPage = OcrPage & {
-  tableValidation?: readonly TableValidation[];
-  tableGrid?: TableGrid;
-};
-
-function assessPage(page: ReviewPage, threshold: number) {
+function assessPage(page: OcrPage & { tableValidation?: readonly TableValidation[] }, threshold: number) {
   const reasons = new Set<ReviewReason>(["human_review_required"]);
   const regions: RegionAssessment[] = [];
   const scoredTableIds = new Set<string>();
@@ -76,10 +69,6 @@ function assessPage(page: ReviewPage, threshold: number) {
   ) {
     incompleteScores = true;
     reasons.add("unresolved_image_region");
-  }
-
-  if (page.tableGrid && gridMismatch(page.tableGrid, page.tables ?? [])) {
-    reasons.add("table_grid_mismatch");
   }
 
   if (!page.markdown.trim()) {
@@ -195,7 +184,7 @@ function assessPage(page: ReviewPage, threshold: number) {
 }
 
 export function assessOcrDocument(
-  pages: readonly ReviewPage[],
+  pages: readonly (OcrPage & { tableValidation?: readonly TableValidation[] })[],
   threshold = 0.9,
 ) {
   if (

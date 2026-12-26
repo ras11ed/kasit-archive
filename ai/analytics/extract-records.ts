@@ -237,12 +237,9 @@ function registrationReport(tables: readonly StatisticsTable[]) {
   for (const [p, table] of pages.entries()) {
     const text = normalize(table.text);
     const grid = table.grid.map(row => row.map(clean));
-    // Older review files kept section headings in page text instead of their rows.
-    const markers = (label: string) => text.split(label).length - 1 +
-      grid.filter(row => normalize(row[19] ?? '') === label).length;
     if (table.page !== p + 1 || !table.approved || periodOf([text])?.snapshot !== period.snapshot ||
         !text.includes('الطلبه المسجلين') || !text.includes('كليه الملك عبدالله الثاني لتكنولوجيا المعلومات') ||
-        markers('مجموع القسم') !== names[p].length ||
+        text.split('مجموع القسم').length !== names[p].length + 1 ||
         !grid.length || grid.some(row => row.length !== 20) || grid[0][0] !== 'مج') return;
     const cells: Cell[] = [];
     let row = 1;
@@ -264,13 +261,13 @@ function registrationReport(tables: readonly StatisticsTable[]) {
       if (label ? normalize(label) !== normalize(department) : !text.includes(normalize(department))) return;
       const sum = [0, 0, 0];
       let majors = 0;
-      while (grid[row]?.[19] && !separator()) {
+      while (grid[row]?.[19]) {
         const counts = triple();
         if (!counts) return;
         counts.forEach((n, i) => sum[i] += n);
         majors++;
       }
-      if (!majors || !separator() || (grid[row][19] && normalize(grid[row][19]) !== 'مجموع القسم')) return;
+      if (!majors || !separator()) return;
       row++;
       const subtotal = triple();
       if (!subtotal || subtotal.some((n, i) => n !== sum[i])) return;
@@ -280,7 +277,7 @@ function registrationReport(tables: readonly StatisticsTable[]) {
       }));
     }
     if (p === 1) {
-      if (markers('مجموع الكليه') !== 1 || !separator() || (grid[row][19] && normalize(grid[row][19]) !== 'مجموع الكليه')) return;
+      if (!text.includes('مجموع الكليه') || !separator()) return;
       row++;
       const college = triple();
       if (!college || college.some((n, i) => n !== totals[i])) return;

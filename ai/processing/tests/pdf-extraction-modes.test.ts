@@ -6,8 +6,8 @@ import { fragmentedArabic } from "../src/extract-pdf.js";
 import type { OcrProvider } from "../src/ocr-provider.js";
 
 // One selectable-text page and one image-only page; no external OCR needed.
-function mixedPdf(size = 0, grid?: string): Uint8Array {
-  const image = grid ?? "q 100 0 0 100 20 20 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID FFFFFF> EI Q";
+function mixedPdf(size = 0): Uint8Array {
+  const image = "q 100 0 0 100 20 20 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID FFFFFF> EI Q";
   const text = "BT /F1 16 Tf 20 200 Td (Native text 123) Tj ET" +
     (size ? " " + image.replaceAll("100", String(size)) : "");
   const objects = [
@@ -69,11 +69,10 @@ test("blank OCR keeps native text for review", async () => {
 
 test("native-only never calls the provider, including on an image-only page", async () => {
   let calls = 0;
-  const fail = async () => {
+  const provider: OcrProvider = { name: "must-not-run", async extractPdf() {
     calls += 1;
     throw new Error("No external call is allowed.");
-  };
-  const provider = { name: "must-not-run", extractImage: fail, extractPdf: fail };
+  } };
   const document = await processPdfDocument(input(), { limits, ocrMode: "native_only", ocrProvider: provider });
   assert.equal(calls, 0);
   assert.deepEqual(document.ocrPageNumbers, []);
@@ -125,28 +124,4 @@ test("an unknown mode is rejected before any provider call", async () => {
     ocrProvider: { name: "fixture", async extractPdf() { calls++; throw new Error("Unexpected call"); } },
   }), /Invalid OCR mode/);
   assert.equal(calls, 0);
-});
-
-test("a corrected table is sent once and keeps its original PDF page number", async () => {
-  const lines = "q 1 0.05 -0.05 1 20 20 cm 0.7 w 0 0 240 240 re " +
-    "0 120 m 240 120 l 120 0 m 120 240 l S Q";
-  const calls: string[] = [];
-  const doc = await processPdfDocument({ ...input(), data: mixedPdf(0, lines) }, {
-    limits: { ...limits, maxFileBytes: 1000000 }, ocrMode: "all_pages",
-    ocrProvider: {
-      name: "mock",
-      async extractImage({ mimeType }) {
-        calls.push(mimeType);
-        return { model: "image", pages: [{ pageNumber: 1, markdown: "جدول" }] };
-      },
-      async extractPdf({ pageNumbers }) {
-        calls.push(pageNumbers.join(","));
-        return { model: "local", pages: [{ pageNumber: 1, markdown: "نص" }] };
-      },
-    },
-  });
-  assert.deepEqual(calls.sort(), ["1", "image/png"]);
-  assert.deepEqual(doc.pages.map(page => page.markdown), ["نص", "جدول"]);
-  assert.deepEqual(doc.pages.map(page => page.model), ["local", "image"]);
-  assert.deepEqual(doc.pages[1].tableGrid, { rows: 2, columns: 2, cells: 4 });
 });
