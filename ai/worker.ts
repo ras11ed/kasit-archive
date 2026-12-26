@@ -114,8 +114,8 @@ async function indexStatistics(documentId: string) {
     const folder = await resultFolder(documentId);
     const accepted = folder && (await acceptedFile(folder));
     if (!accepted) throw new Error("No accepted result for this document.");
-    const { records, enrollment } = await readAnalytics(accepted);
-    await saveRecords(sql, documentId, [...records, ...enrollment]);
+    const { records, enrollment, structured } = await readAnalytics(accepted);
+    await saveRecords(sql, documentId, [...records, ...enrollment, ...structured]);
     console.log(`[${documentId}] ${records.length} statistics records, ${enrollment.length} enrollment tables`);
   } catch (error) {
     console.error(`[${documentId}] statistics were not saved`, error);

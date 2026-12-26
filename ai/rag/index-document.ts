@@ -3,7 +3,7 @@ import { neon } from "@neondatabase/serverless";
 
 import type { IndexDocumentInput, IndexDocumentResult } from "./types";
 
-import { prepareChunks } from "./chunk-document";
+import { prepareSemanticChunks } from "./chunk-document";
 import { embeddingProvider, embedTexts, modelFor } from "./embeddings";
 import { vectorColumn } from "./embedding-store";
 
@@ -18,13 +18,6 @@ export async function indexDocument(input: IndexDocumentInput): Promise<IndexDoc
     throw new Error("اسم الملف مطلوب.");
   }
 
-  const chunks = prepareChunks(input);
-
-  // حد أولي لمنع معالجة ملف ضخم بالخطأ.
-  if (chunks.length > 300) {
-    throw new Error("الوثيقة تجاوزت 300 مقطع؛ قسّميها لأجزاء أصغر.");
-  }
-
   // Finish all batches before opening the transaction. A failed batch leaves no partial index.
   const provider = embeddingProvider();
   const sql = neon(databaseUrl);
@@ -33,6 +26,14 @@ export async function indexDocument(input: IndexDocumentInput): Promise<IndexDoc
     // Catch an unapplied schema migration before sending text to a paid provider.
     await sql`SELECT embedding_mistral FROM rag_chunks LIMIT 0`;
   }
+  const chunks = await prepareSemanticChunks(input, (probes) =>
+    embedTexts(probes, "document", provider),
+  );
+
+  if (chunks.length > 300) {
+    throw new Error("Document exceeds the 300-chunk limit.");
+  }
+
   const vectors = await embedTexts(
     chunks.map((chunk) => chunk.text),
     "document",
