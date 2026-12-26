@@ -32,7 +32,7 @@ export async function executeDocumentSearch(args: unknown, allowedDocumentIds: s
   const hits = await searchDocuments(
     args.query,
     allowedDocumentIds,
-    6
+    allowedDocumentIds.length > 1 ? 10 : 6
   );
 
   return hits.map((hit, index) => ({

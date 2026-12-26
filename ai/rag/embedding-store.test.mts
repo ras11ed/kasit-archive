@@ -211,6 +211,33 @@ test("E5 migration, scoped Mistral backfill, search, retry and purge", async (t)
   assert.equal(requests.length, paidCalls);
   process.env.EMBEDDING_PROVIDER = "mistral";
   assert.equal((await searchDocuments("B", [fresh]))[0].score, 1);
+  // A literal Arabic match from an approved document must not be lost
+  // to several higher-scoring but irrelevant vector-only matches.
+  const distractorIds = Array.from({length: 8}, (_, i) =>
+    "00000000-0000-4000-a000-" + String(100 + i).padStart(12, "0"));
+  const target = "00000000-0000-4000-a000-000000000200";
+  const excluded = "00000000-0000-4000-a000-000000000201";
+  const exact = "مدير مركز الإعتماد وضمان الجَودة: اسم تجريبي";
+  for (const id of [...distractorIds, target, excluded]) {
+    const title = id === target ? "قرار ضمان الجودة.pdf" : "document.pdf";
+    await pg.query("INSERT INTO rag_documents VALUES ($1,$2,'mistral-embed','indexed')", [id,title]);
+    const keyword = id === target || id === excluded;
+    const v = Array.from({length:1024}, (_, i) => Number(i === (keyword ? 1 : 0)));
+    await pg.query(
+      "INSERT INTO rag_chunks(document_id,chunk_index,content,location,embedding_mistral) VALUES ($1,0,$2,'page 1',$3::vector)",
+      [id, keyword ? exact : "Unrelated content", JSON.stringify(v)],
+    );
+  }
+  const hybridHits = await searchDocuments("مين مدير مركز الاعتماد وضمان الجودة", [...distractorIds,target], 1);
+  assert.equal(hybridHits[0].documentId,target);
+  assert.equal(hybridHits[0].text,exact);
+  assert.equal(hybridHits[0].location,"page 1");
+  assert.equal(hybridHits[0].score,0); // Original cosine remains intact.
+  const scopedHits = await searchDocuments("مين مدير مركز الاعتماد وضمان الجودة", distractorIds, 8);
+  assert.equal(scopedHits.length,8);
+  assert(scopedHits.every(hit => distractorIds.includes(hit.documentId)));
+  assert(!scopedHits.some(hit => hit.documentId === excluded || hit.documentId === target));
+
   await pg.query("DELETE FROM rag_documents WHERE id=$1", [old]);
   assert.equal(
     (await pg.query("SELECT * FROM rag_chunks WHERE document_id=$1", [old])).rows.length,

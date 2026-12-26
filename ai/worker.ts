@@ -26,7 +26,8 @@ import { fillDocumentVectors } from "./rag/embedding-store.ts";
 import type { IndexDocumentInput } from "./rag/types.ts";
 import { answerFromStatistics } from "./analytics/agent.ts";
 import { answerFromEnrollment } from "./analytics/enrollment-csv.ts";
-import { loadRecords, readAnalytics, saveRecords } from "./analytics/records-store.ts";
+import { answerStructuredCount, isStructuredCountQuestion } from "./analytics/structured-counts.ts";
+import { loadRecords, loadStructuredTables, readAnalytics, saveRecords } from "./analytics/records-store.ts";
 import { env } from "./env.ts";
 import { persist, restore, removeStoredResults } from "./results-store.ts";
 
@@ -138,6 +139,35 @@ async function acceptedFile(folder: string) {
   return accepted.length ? resolve(folder, accepted[accepted.length - 1]) : null;
 }
 
+/** Older local approved files may predate saved table-layout records.
+ * Read only relevant published IDs selected by the worker, without writing
+ * analytics to the shared database or restoring unrelated files from R2.
+ */
+async function structuredTablesForQuestion(documentIds: string[]) {
+  const tables = await loadStructuredTables(sql, documentIds);
+  if (process.env.FIKR_HOSTED === "1") return tables;
+  const missing = documentIds.filter(id => !tables.some(t => t.documentId === id));
+  if (!missing.length) return tables;
+  const docs = await sql`
+    SELECT id, file_name FROM rag_documents WHERE status='indexed' AND id=ANY(${missing}::uuid[])
+  `;
+  for (const doc of docs) {
+    const name=String(doc.file_name);
+    if(!/طالب|طلبة|طلاب|student|enrol/i.test(name)||!/عدد|أعداد|اعداد|إحصا|احصا|statistics|count|enrol/i.test(name)) continue;
+    const id=String(doc.id);
+    try {
+      const root=resolve(RESULTS_DIR,id);
+      const folders=(await readdir(root)).filter(n=>n.startsWith("document-"));
+      if(folders.length!==1)continue;
+      const folder=resolve(root,folders[0]);
+      const accepted=(await readdir(folder)).filter(n=>/^accepted-.+\.json$/.test(n));
+      if(accepted.length!==1)continue;
+      const a=await readAnalytics(resolve(folder,accepted[0]));
+      tables.push(...a.structured.filter(t=>t.documentId===id&&t.fileName===name));
+    } catch { /* Missing or invalid older local artifact: do not guess. */ }
+  }
+  return tables;
+}
 async function readJson(path: string) {
   return JSON.parse((await readFile(path, "utf8")).replace(/^﻿/, ""));
 }
@@ -310,6 +340,10 @@ async function ask(body: unknown) {
   const conversation = withConversation(input.question, history);
 
   try {
+    if (isStructuredCountQuestion(input.question)) {
+      const structured = answerStructuredCount(input.question, await structuredTablesForQuestion(documentIds), documentIds);
+      if(structured) return structured;
+    }
     const enrollment = await answerFromEnrollment(sql, input.question, documentIds);
     if (enrollment) return enrollment;
 
@@ -322,7 +356,7 @@ async function ask(body: unknown) {
   }
 
   try {
-    return await runAgent({ question: conversation, documentIds });
+    return await runAgent({ question: conversation, currentQuestion: input.question, documentIds });
   } catch (error) {
     throw new HttpError(502, error instanceof Error ? error.message : "The assistant failed to answer.");
   }

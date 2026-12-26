@@ -2,6 +2,7 @@ import "dotenv/config";
 import { neon } from "@neondatabase/serverless";
 import { embedText, embeddingProvider } from "./embeddings";
 import { knownIndex, vectorColumn } from "./embedding-store";
+import { lexicalTerms } from "./hybrid-query";
 
 export interface SearchHit {
   chunkId: string;
@@ -52,21 +53,55 @@ export async function searchDocuments(
   }
   const vectorText = JSON.stringify(await embedText(question, "query", provider));
 
+  const terms = lexicalTerms(question);
+  const candidateLimit = Math.max(30, topK * 3);
+  // Both rankings use the identical authorized scope. Bounded reciprocal
+  // rank fusion preserves semantic matches and promotes exact words/titles.
+  // Keep the reported score as the original cosine similarity.
   const rows = await sql`
-    WITH hits AS (
-    SELECT
-      c.id AS "chunkId",
-      d.id AS "documentId",
-      d.file_name AS "fileName",
-      c.location,
-      c.content AS text, c.chunk_index,
-      1 - (c.${column} <=> ${vectorText}::vector) AS score
-    FROM rag_chunks c
-    JOIN rag_documents d ON d.id = c.document_id
-    WHERE ${knownIndex(sql)}
-      AND d.id = ANY(${documentIds}::uuid[]) AND c.${column} IS NOT NULL
-    ORDER BY c.${column} <=> ${vectorText}::vector
-    LIMIT ${topK}
+    WITH scoped AS MATERIALIZED (
+      SELECT
+        c.id AS "chunkId", d.id AS "documentId", d.file_name AS "fileName",
+        c.location, c.content AS text, c.chunk_index,
+        1 - (c.${column} <=> ${vectorText}::vector) AS score,
+        translate(lower(c.content),
+          'أإآٱىةؤئ٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹ًٌٍَُِّْـٰ',
+          'اااايهوي01234567890123456789') AS normalized_text,
+        translate(lower(d.file_name),
+          'أإآٱىةؤئ٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹ًٌٍَُِّْـٰ',
+          'اااايهوي01234567890123456789') AS normalized_title
+      FROM rag_chunks c
+      JOIN rag_documents d ON d.id = c.document_id
+      WHERE ${knownIndex(sql)}
+        AND d.id = ANY(${documentIds}::uuid[]) AND c.${column} IS NOT NULL
+    ), semantic AS (
+      SELECT "chunkId", row_number() OVER(ORDER BY score DESC, "chunkId") AS semantic_rank
+      FROM scoped ORDER BY score DESC, "chunkId" LIMIT ${candidateLimit}
+    ), lexical_scores AS (
+      SELECT s."chunkId", sum(
+        CASE WHEN strpos(s.normalized_text, term.word) > 0 THEN 2 ELSE 0 END +
+        CASE WHEN strpos(s.normalized_title, term.word) > 0 THEN 1 ELSE 0 END
+      ) AS keyword_score
+      FROM scoped s CROSS JOIN unnest(${terms}::text[]) AS term(word)
+      GROUP BY s."chunkId"
+    ), lexical AS (
+      SELECT l."chunkId", row_number() OVER(
+        ORDER BY l.keyword_score DESC, s.score DESC, l."chunkId"
+      ) AS lexical_rank
+      FROM lexical_scores l JOIN scoped s ON s."chunkId" = l."chunkId"
+      WHERE l.keyword_score > 0
+      ORDER BY l.keyword_score DESC, s.score DESC, l."chunkId"
+      LIMIT ${candidateLimit}
+    ), hits AS (
+      SELECT s."chunkId", s."documentId", s."fileName", s.location, s.text, s.chunk_index, s.score,
+        coalesce(1.0 / (20 + sem.semantic_rank), 0) +
+        coalesce(1.2 / (20 + lex.lexical_rank), 0) AS fusion
+      FROM scoped s
+      LEFT JOIN semantic sem ON sem."chunkId" = s."chunkId"
+      LEFT JOIN lexical lex ON lex."chunkId" = s."chunkId"
+      WHERE sem.semantic_rank IS NOT NULL OR lex.lexical_rank IS NOT NULL
+      ORDER BY fusion DESC, s.score DESC, s."chunkId"
+      LIMIT ${topK}
     )
     SELECT h.*, intro.content AS opening FROM hits h
     LEFT JOIN LATERAL (
@@ -75,9 +110,8 @@ export async function searchDocuments(
         AND c.chunk_index<h.chunk_index AND h."fileName" ~* '[.](csv|xlsx)$'
       ORDER BY c.chunk_index LIMIT 1
     ) intro ON true
-    ORDER BY h.score DESC, h."chunkId"
+    ORDER BY h.fusion DESC, h.score DESC, h."chunkId"
   `;
-
   return rows.map((row) => ({
     chunkId: String(row.chunkId),
     documentId: String(row.documentId),

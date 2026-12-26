@@ -102,3 +102,17 @@ export function withoutCopies(records: readonly MetricRecord[]): MetricRecord[] 
   }
   return [...facts.values()];
 }
+
+export async function loadStructuredTables(sql: Sql, documentIds: readonly string[]): Promise<StructuredTable[]> {
+  if (!documentIds.length) return [];
+  const rows = await sql`
+    SELECT document_id, record FROM analytics_records
+    WHERE record->>'metric' = 'table_layout_v1' AND document_id = ANY(${documentIds as string[]}::uuid[])
+    ORDER BY document_id, record_id
+  `;
+  return rows.flatMap(row => {
+    const t = row.record as StructuredTable;
+    return t?.metric === 'table_layout_v1' && t.documentId === String(row.document_id) &&
+      Array.isArray(t.headers) && Array.isArray(t.rows) ? [t] : [];
+  });
+}
