@@ -15,10 +15,9 @@ const old = "00000000-0000-4000-a000-000000000002";
 const fresh = "00000000-0000-4000-a000-000000000003";
 const hidden = "00000000-0000-4000-a000-000000000004";
 
-test("migration requires a viewer, rejects provider switches and defaults to preview", () => {
-  assert.throws(() => options(["--apply"]));
-  const args = ["--viewer", viewer];
-  assert.throws(() => options([...args, "--provider", "mistral"]));
+test("migration requires an explicit target and viewer and defaults to preview", () => {
+  assert.throws(() => options(["--provider", "mistral", "--apply"]));
+  const args = ["--provider", "mistral", "--viewer", viewer];
   assert.equal(options(args).apply, false);
   assert.throws(() => options([...args, "--document", "*"]));
   assert.throws(() => options([...args, "--all"]));
@@ -36,7 +35,7 @@ async function run(db: Transaction, { query, params }: Query) {
   };
 }
 
-test("BGE-M3 migration preserves both legacy indexes, enforces scope and supports retries and purge", async (t) => {
+test("E5 migration, scoped Mistral backfill, search, retry and purge", async (t) => {
   const pg = new PGlite({ extensions: { vector } });
   const previous = neonConfig.fetchFunction;
   const env = { ...process.env };
@@ -46,7 +45,8 @@ test("BGE-M3 migration preserves both legacy indexes, enforces scope and support
     await pg.close();
   });
   process.env.DATABASE_URL = "postgresql://test:test@localhost.invalid/offline";
-  delete process.env.MISTRAL_API_KEY;
+  process.env.MISTRAL_API_KEY = "synthetic";
+  process.env.EMBEDDING_PROVIDER = "mistral";
   neonConfig.fetchFunction = async (_url: unknown, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
     const data = await pg.transaction(async (tx) => {
@@ -58,35 +58,22 @@ test("BGE-M3 migration preserves both legacy indexes, enforces scope and support
     return Response.json(data);
   };
 
-  let reject = false, revoke = false;
-  const inputs: string[] = [];
-  const localModel = `
-    export function pipeline(task, model) {
-      if (model !== 'Xenova/bge-m3') throw Error('Unexpected model');
-      return Object.assign(async text => ({data: await globalThis.__testBge(text)}),
-        {tokenizer: () => ({input_ids:{dims:[1,4]}})});
-    }
-  `;
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === "@huggingface/transformers") {
-        return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(localModel) };
-      }
-      return next(specifier, context);
-    },
-  });
-  const mocks = globalThis as typeof globalThis & { __testBge?: (text: string) => Promise<number[]> };
-  mocks.__testBge = async (text) => {
-    inputs.push(text);
-    if (reject && text === "B") throw Error("local inference failed");
+  let reject = false,
+    revoke = false;
+  const requests: string[][] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.mistral.ai/v1/embeddings");
+    const input: string[] = JSON.parse(String(init.body)).input;
+    requests.push(input);
+    if (reject) return new Response("private", { status: 403 });
     if (revoke) await pg.query("UPDATE visible SET published=false WHERE document_id=$1", [old]);
-    return Array.from({ length: 1024 }, (_, i) => Number(i === (text.startsWith("B") ? 1 : 0)));
-  };
-  t.after(() => {
-    hooks.deregister();
-    delete mocks.__testBge;
+    return Response.json({
+      data: input.map((s, index) => ({
+        index,
+        embedding: Array.from({ length: 1024 }, (_, i) => Number(i === (s === "B" ? 1 : 0))),
+      })),
+    });
   });
-  t.mock.method(globalThis, "fetch", async () => assert.fail("unexpected provider request"));
 
   const sql = neon(process.env.DATABASE_URL);
   await pg.exec(`
@@ -114,36 +101,31 @@ test("BGE-M3 migration preserves both legacy indexes, enforces scope and support
              ('${old}',1,'B','2',array_fill(2,ARRAY[384])::vector),
              ('${hidden}',0,'PRIVATE','1',array_fill(3,ARRAY[384])::vector);
   `);
-  // Simulate the previous release, including a Mistral-only document.
-  const legacy = "00000000-0000-4000-a000-000000000005";
-  await pg.exec(`
-    ALTER TABLE rag_chunks ADD COLUMN embedding_mistral vector(1024);
-    ALTER TABLE rag_chunks ALTER COLUMN embedding DROP NOT NULL;
-    ALTER TABLE rag_chunks ADD CONSTRAINT rag_chunks_has_embedding
-      CHECK (embedding IS NOT NULL OR embedding_mistral IS NOT NULL);
-    INSERT INTO rag_documents VALUES ('${legacy}','legacy.pdf','mistral-embed','indexed');
-    INSERT INTO rag_chunks(document_id,chunk_index,content,location,embedding_mistral)
-      VALUES ('${legacy}',0,'B','3',array_fill(1,ARRAY[1024])::vector);
-  `);
   const snapshot = async () =>
-    (await pg.query("SELECT id,content,embedding::text,embedding_mistral::text FROM rag_chunks ORDER BY id")).rows;
+    (await pg.query("SELECT id,content,embedding::text FROM rag_chunks ORDER BY id")).rows;
   const original = await snapshot();
   const input = { documentId: fresh, fileName: "new.pdf", sections: [{ text: "B", location: "9" }] };
-  await assert.rejects(indexDocument(input), /embedding_bge_m3/);
-  assert.equal(inputs.length, 0);
+  await assert.rejects(indexDocument(input), /embedding_mistral/);
+  assert.equal(requests.length, 0);
+  await pg.exec(`
+    ALTER TABLE rag_chunks ADD COLUMN embedding_bge_m3 vector(1024);
+    ALTER TABLE rag_chunks ADD CONSTRAINT rag_chunks_requires_bge_m3
+      CHECK (embedding_bge_m3 IS NOT NULL) NOT VALID;
+  `);
   await setupRag(sql);
+  await pg.exec("UPDATE rag_chunks SET embedding = embedding");
   await setupRag(sql);
   await pg.query("INSERT INTO analytics_records VALUES ($1,$2,$3)", [old, "record", "{}"]);
   await assert.rejects(pg.query("UPDATE rag_chunks SET embedding = NULL"));
-  const plan = options(["--viewer", viewer]);
+  const plan = options(["--provider", "mistral", "--viewer", viewer]);
   assert.deepEqual(await backfill(sql, plan), { missing: 2, written: 0 });
   await assert.rejects(backfill(sql, { ...plan, document: hidden, apply: true }), /No published/);
   await assert.rejects(searchDocuments("B", [old]), /incomplete/);
   assert.deepEqual(await searchDocuments("B", []), []);
-  assert.equal(inputs.length, 0);
+  assert.equal(requests.length, 0);
   const apply = { ...plan, apply: true };
   reject = true;
-  await assert.rejects(backfill(sql, apply), /inference failed/);
+  await assert.rejects(backfill(sql, apply), /403/);
   reject = false;
   revoke = true;
   await assert.rejects(backfill(sql, apply), /access changed/);
@@ -151,16 +133,16 @@ test("BGE-M3 migration preserves both legacy indexes, enforces scope and support
   await pg.query("UPDATE visible SET published=true WHERE document_id=$1", [old]);
   assert.deepEqual(await backfill(sql, apply), { missing: 2, written: 2 });
   assert.deepEqual(await backfill(sql, apply), { missing: 0, written: 0 });
-  assert.deepEqual(inputs, ["A", "B", "A", "B", "A", "B"]);
-  await assert.rejects(searchDocuments("B", [old, legacy]), /incomplete/);
-  await pg.query("INSERT INTO visible VALUES ($1,$2,true)", [viewer, legacy]);
-  assert.deepEqual(await backfill(sql, apply), { missing: 1, written: 1 });
-  assert.equal((await searchDocuments("B", [legacy]))[0].score, 1);
+  assert.deepEqual(requests, [
+    ["A", "B"],
+    ["A", "B"],
+    ["A", "B"],
+  ]);
   assert.deepEqual(await snapshot(), original);
   assert.equal((await pg.query("SELECT * FROM analytics_records")).rows.length, 1);
 
   reject = true;
-  await assert.rejects(indexDocument(input), /inference failed/);
+  await assert.rejects(indexDocument(input), /403/);
   reject = false;
   assert.equal((await indexDocument(input)).chunksCount, 1);
   const hits = await searchDocuments("B", [old], 1);
@@ -169,15 +151,48 @@ test("BGE-M3 migration preserves both legacy indexes, enforces scope and support
   assert.equal(hits[0].location, "2");
   assert.equal(hits[0].score, 1);
   assert.equal((await searchDocuments("A", [fresh]))[0].fileName, "new.pdf");
-  assert(!inputs.includes("PRIVATE"));
+  assert(!requests.flat().includes("PRIVATE"));
 
-  const [row] = (await pg.query("SELECT embedding_model FROM rag_documents WHERE id=$1", [fresh])).rows;
-  assert.deepEqual(row, { embedding_model: "Xenova/bge-m3" });
   await pg.query("INSERT INTO documents VALUES ($1,$2)", [old, "indexing"]);
-  assert.equal(await fillDocumentVectors(sql, old, { indexingJob: true }), 0);
-  await pg.query("INSERT INTO documents VALUES ($1,$2)", [hidden, "published"]);
-  await assert.rejects(fillDocumentVectors(sql, hidden, { indexingJob: true }), /No eligible/);
-  assert(!inputs.includes("PRIVATE"));
+  await pg.query(
+    "UPDATE rag_chunks SET embedding_mistral=NULL WHERE document_id=$1 AND chunk_index=1",
+    [old],
+  );
+  assert.equal(await fillDocumentVectors(sql, old, "mistral", { indexingJob: true }), 1);
+  assert.deepEqual(requests.at(-1), ["B"]);
+  assert.equal(await fillDocumentVectors(sql, old, "mistral", { indexingJob: true }), 0);
+  assert.equal(await fillDocumentVectors(sql, old, "e5", { indexingJob: true }), 0);
+
+  process.env.EMBEDDING_PROVIDER = "e5";
+  await assert.rejects(searchDocuments("B", [fresh]), /incomplete/);
+  // Exercise the actual E5 adapter and SQL on rollback without a model download.
+  const localModel = `
+    export function pipeline(task, model) {
+      if (model !== 'Xenova/multilingual-e5-small') throw Error('Unexpected E5 model');
+      return Object.assign(async input => {
+        if (input !== 'passage: B' && input !== 'query: B') throw Error('Unexpected input');
+        return {data: Array(384).fill(1)};
+      }, {tokenizer: async () => ({input_ids:{dims:[1,4]}})});
+    }
+  `;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === "@huggingface/transformers") {
+        return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(localModel) };
+      }
+      return next(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const paidCalls = requests.length;
+  await pg.query("INSERT INTO visible VALUES ($1,$2,true)", [viewer, fresh]);
+  const rollback = { ...apply, provider: "e5" as const };
+  assert.deepEqual(await backfill(sql, rollback), { missing: 1, written: 1 });
+  assert.deepEqual(await backfill(sql, rollback), { missing: 0, written: 0 });
+  assert.equal((await searchDocuments("B", [fresh]))[0].text, "B");
+  assert.equal(requests.length, paidCalls);
+  process.env.EMBEDDING_PROVIDER = "mistral";
+  assert.equal((await searchDocuments("B", [fresh]))[0].score, 1);
   await pg.query("DELETE FROM rag_documents WHERE id=$1", [old]);
   assert.equal(
     (await pg.query("SELECT * FROM rag_chunks WHERE document_id=$1", [old])).rows.length,
@@ -187,8 +202,6 @@ test("BGE-M3 migration preserves both legacy indexes, enforces scope and support
   await pg.exec("DROP TABLE analytics_records, rag_chunks, rag_documents");
   await setupRag(sql);
   assert.equal((await pg.query("SELECT * FROM rag_chunks")).rows.length, 0);
-  assert.equal((await indexDocument(input)).chunksCount, 1);
-  await pg.exec("DELETE FROM rag_documents");
-  await pg.exec("ALTER TABLE rag_chunks ALTER COLUMN embedding_bge_m3 TYPE vector(384)");
-  await assert.rejects(setupRag(sql), /Incompatible embedding_bge_m3/);
+  await pg.exec("ALTER TABLE rag_chunks ALTER COLUMN embedding_mistral TYPE vector(384)");
+  await assert.rejects(setupRag(sql), /Incompatible embedding columns/);
 });

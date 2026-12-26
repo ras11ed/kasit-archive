@@ -13,6 +13,7 @@ const schema = z
     MISTRAL_API_KEY: text,
     MISTRAL_MODEL: text.default("mistral-medium-latest"),
     MISTRAL_OCR_MODEL: text.default("mistral-ocr-latest"),
+    EMBEDDING_PROVIDER: z.enum(["e5", "mistral"]).default("e5"),
 
     // AI service (ai/server.ts), reached only by the web app
     AI_SERVICE_URL: z.url().default("http://127.0.0.1:4100"),

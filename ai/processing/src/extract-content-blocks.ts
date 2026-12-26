@@ -7,7 +7,6 @@ import { contentHash } from "./reviewable-document.js";
 export interface ContentBlock {
   kind: "text" | "table" | "worksheet_row" | "csv_row";
   text: string;
-  headingLevel?: number;
   tableIndex: number | null;
   rowNumbers: number[];
   cellAddresses: string[];
@@ -57,14 +56,13 @@ function htmlBlocks(html: string): ContentBlock[] {
     "pre", "li", "blockquote", "dt", "dd",
   ]);
 
-  function addText(text: string, headingLevel?: number): void {
+  function addText(text: string): void {
     const cleaned = text.trim();
 
     if (cleaned) {
       blocks.push({
         kind: "text",
         text: cleaned,
-        ...(headingLevel ? { headingLevel } : {}),
         tableIndex: null,
         rowNumbers: [],
         cellAddresses: [],
@@ -117,7 +115,7 @@ function htmlBlocks(html: string): ContentBlock[] {
         element.find("table").length === 0
       ) {
         flush();
-        addText(element.text(), /^h[1-6]$/.test(tag) ? Number(tag[1]) : undefined);
+        addText(element.text());
         continue;
       }
 

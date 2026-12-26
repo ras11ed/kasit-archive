@@ -4,7 +4,6 @@ import { describeLocation } from '../processing/src/build-index-document.ts';
 import { extractContentBlocks, sheetSchema } from '../processing/src/extract-content-blocks.ts';
 import { loadAcceptedDocument } from '../processing/src/load-accepted-document.ts';
 import { extractMetricRecords, type StatisticsTable } from './extract-records.ts';
-import { tableLayout, sheetLayout, columnOf, type StructuredTable } from './table-layout.ts';
 import type { MetricRecord } from './statistics.ts';
 
 import { enrollmentTable, type EnrollmentTable } from './enrollment-table.ts';
@@ -15,7 +14,9 @@ function sheetGrid(rows: ReturnType<typeof sheetSchema.parse>["rows"]): string[]
   return rows.map(row => {
     const cells: string[] = [];
     for (const cell of row.cells) {
-      cells[columnOf(cell.address) - 1] = cell.text;
+      const letters = cell.address.replace(/\d+$/, '');
+      const column = [...letters].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0);
+      cells[column - 1] = cell.text;
     }
     return Array.from(cells, text => text ?? '');
   });
@@ -26,7 +27,6 @@ export async function readAnalytics(acceptedFilePath: string) {
   const document = await loadAcceptedDocument(acceptedFilePath);
   const units = new Map(document.units.map(unit => [unit.unitId, unit]));
   const enrollment: EnrollmentTable[] = [];
-  const structured: StructuredTable[] = [];
   const tables = buildGeneralAnalyticsDraft(document).tables.flatMap((table): StatisticsTable[] => {
     const unit = units.get(table.unitId)!;
     if (unit.approval.method !== 'human') return [];
@@ -36,13 +36,9 @@ export async function readAnalytics(acceptedFilePath: string) {
       page: reference.kind === 'pdf_page' ? reference.pageNumber : reference.kind === 'worksheet' ? reference.sheetNumber : 1,
       location: describeLocation(reference), approved: true,
     };
-    function keep(layout: ReturnType<typeof tableLayout>, caption: string) {
-      if (layout) structured.push({ ...base, metric: 'table_layout_v1', id: 'layout:' + table.tableId, caption, ...layout });
-    }
     if (table.format === 'structured_cells') {
       const heading = reference.kind === 'worksheet' ? reference.sheetName : '';
       const { rows } = sheetSchema.parse(table.data);
-      keep(sheetLayout(rows), heading);
       const grid = { ...base, caption: '', heading, text: '', grid: sheetGrid(rows) };
       const parsed = enrollmentTable(grid, rows.map(row=>row.rowNumber));
       if (parsed) enrollment.push(parsed);
@@ -59,20 +55,19 @@ export async function readAnalytics(acceptedFilePath: string) {
       grid: table.grid.map(row => row.map(cell => cell?.text ?? '')),
     };
     if (!table.issues.length) {
-      keep(tableLayout(table.grid, grid.heading), grid.caption);
       const parsed = enrollmentTable({ ...grid, location: base.location + ' · ' + table.tableId });
       if (parsed) enrollment.push(parsed);
     }
     return [grid];
   });
-  return { records: extractMetricRecords(tables), enrollment, structured };
+  return { records: extractMetricRecords(tables), enrollment };
 }
 
 export async function readMetricRecords(path: string) {
   return (await readAnalytics(path)).records;
 }
 
-export async function saveRecords(sql: Sql, documentId: string, records: readonly (MetricRecord | EnrollmentTable | StructuredTable)[]) {
+export async function saveRecords(sql: Sql, documentId: string, records: readonly (MetricRecord | EnrollmentTable)[]) {
   await sql.transaction([
     sql`DELETE FROM analytics_records WHERE document_id = ${documentId}::uuid`,
     ...records.map(record => sql`

@@ -1,4 +1,3 @@
-import { TABLE_PREFIX } from "./index-document-types.js";
 import { load } from "cheerio";
 import { parseAcceptedDocument } from "./accepted-document-schema.js";
 import { extractContentBlocks } from "./extract-content-blocks.js";
@@ -118,7 +117,7 @@ export function tableToData(html: string) {
 
 function tableToText(html: string): string {
   return [
-    TABLE_PREFIX,
+    "جدول — caption عنوان الجدول، وrows صفوف الخلايا بالترتيب الأصلي:",
     JSON.stringify(tableToData(html)),
   ].join("\n");
 }
@@ -133,11 +132,11 @@ export function buildIndexDocumentInput(
     const blocks = extractContentBlocks(unit);
 
     const text = blocks
-      .map((block) => {
-        if (block.kind === "table") return tableToText(block.text);
-        // Retain explicit section boundaries for indexing without changing analytics text.
-        return block.headingLevel ? "#".repeat(block.headingLevel) + " " + block.text : block.text;
-      })
+      .map((block) =>
+        block.kind === "table"
+          ? tableToText(block.text)
+          : block.text,
+      )
       .join("\n\n")
       .trim();
 
