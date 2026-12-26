@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
+import { prepareTableScan } from "./table-scan.js";
 import { detectDocumentType } from "./detect-document-type.js";
 import { materializeTables } from "./materialize-tables.js";
 import {
@@ -107,7 +108,11 @@ export async function processImageDocument(
     orientation: metadata.orientation ?? 1,
   };
 
-  const result = await provider.extractImage({
+  const scan = await prepareTableScan(input.data).catch(() => undefined);
+  const png = scan?.png && scan.png.length <= maxFileBytes ? scan.png : undefined;
+  const result = await provider.extractImage(png ? {
+    fileName: input.fileName.replace(/\.[^.]+$/, "") + ".png", mimeType: "image/png", data: png,
+  } : {
     fileName: input.fileName,
     mimeType: detected.mimeType,
     data: new Uint8Array(input.data),
@@ -153,6 +158,7 @@ export async function processImageDocument(
     provider: provider.name,
     model: result.model,
     tables,
+    ...(scan && { tableGrid: scan.grid }),
     blocks: ocrPage.blocks ?? [],
     figureAnnotations: figures.annotations,
     dimensions: ocrPage.dimensions ?? null,
