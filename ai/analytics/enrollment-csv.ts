@@ -1,6 +1,7 @@
 import type { NeonQueryFunction } from '@neondatabase/serverless';
 import type { AnalyticsAnswer } from './agent.ts';
 import { normalize } from './extract-records.ts';
+import { parseGenderCalculation, genderMetrics, genderSummary } from './gender-calculations.ts';
 import { enrollmentTable, type EnrollmentTable, type Entry, type Measure } from './enrollment-table.ts';
 
 type Chunk = { location?: string; id: string; fileName: string; content: string; chunkIndex: number };
@@ -54,7 +55,7 @@ function nameKey(value: string) {
   return academicNames.get(key) ?? key;
 }
 
-function countIntent(question: string) {
+function baseCountIntent(question: string) {
   const raw = normalize(question)
     .replace(/^(?:(?:لو سمحت|بدي|اعطيني|اعطني|هات|احكيلي|ممكن|please|show me) )+/, '')
     .replace(/[؟?.!]+$/, '')
@@ -97,6 +98,12 @@ function countIntent(question: string) {
     department: kind === 'قسم' || kind === 'department',
     explicit: Boolean(kind),
   } as const;
+}
+
+function countIntent(question: string) {
+  const calculation = parseGenderCalculation(question);
+  const intent = baseCountIntent(calculation?.countQuestion ?? question);
+  return intent && { ...intent, calculation };
 }
 
 type Counts = { male: number | null; female: number | null; total: number };
@@ -176,7 +183,7 @@ function report(
     const item = collect(group, verified);
     if (!item) return incomplete();
     const reported = group.filter((e) => e.counts.total !== undefined);
-    if (intent.allMajors && reported.length) item.refs = reported.map((e) => e.refs[e.refs.length - 1]);
+    if (intent.allMajors && !intent.calculation && reported.length) item.refs = reported.map((e) => e.refs[e.refs.length - 1]);
     result.push(item);
   }
   if (intent.allMajors || result.some((g) => g.repeated)) {
@@ -209,7 +216,21 @@ function report(
       ? 'قسم ' + result[0].department
       : 'تخصص ' + result[0].name;
   const display = (n: number | null) => (n === null ? '—' : String(n));
-  const lines = intent.allMajors
+  const calculation = intent.calculation;
+  if (calculation && intent.allMajors && !checks.some(g => g[0].level === 'college')) return incomplete();
+  const derived = calculation && genderSummary(totals, calculation.operation, calculation.femaleFirst,
+    (intent.allMajors ? 'إجمالي التخصصات' : escape(scope)) + date, '[1]');
+  if (calculation && !derived) return incomplete();
+  if (calculation && intent.allMajors && result.some(row => !genderMetrics(row.counts))) return incomplete();
+  const lines = derived ? [...derived, ...(intent.allMajors ? [
+    '', `| القسم | التخصص | ذكور | إناث | % ذكور | % إناث | ${calculation.femaleFirst ? 'إناث : ذكور' : 'ذكور : إناث'} | الفرق العددي |`,
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...result.map(({name, department, counts}) => {
+      const m = genderMetrics(counts)!;
+      return `| ${escape(department) || '—'} | ${escape(name)} | ${m.male} | ${m.female} | ${m.maleShare} | ${m.femaleShare} | ${calculation.femaleFirst ? m.femaleRatio : m.maleRatio} | ${m.difference} |`;
+    }),
+    `النسب المئوية لكل تخصص محسوبة من إجمالي طلبة ذلك التخصص [1].`,
+  ] : [])] : intent.allMajors
     ? [
         `إجمالي الطلبة **${totals.total}**، وعدد التخصصات **${result.length}**${date} [1].`,
         '',
@@ -247,7 +268,7 @@ function report(
         reference: 1,
         location,
         text: result
-          .map((r) => [period, r.department, r.name, r.refs.join(', '), r.counts.total].join(' · '))
+          .map((r) => [period, r.department, r.name, r.refs.join(', '), ...(calculation ? [`ذكور ${r.counts.male}`, `إناث ${r.counts.female}`] : []), r.counts.total].join(' · '))
           .join('\n'),
       },
     ],

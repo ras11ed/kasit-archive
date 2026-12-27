@@ -51,3 +51,13 @@ test('supports explicit gender columns and degree row labels independently of or
  assert.match(answerStructuredCount('كم عدد طلاب البكالوريوس علم البيانات',[t],['flat'])!.answer,/9/);
  assert.equal(answerStructuredCount('كم عدد طلاب الماجستير',[t],['flat']),undefined);
 });
+
+test('structured gender calculations keep all three coordinates and reject conflicting periods',async()=>{
+ const {answerStructuredGender}=await import('./structured-counts.ts');
+ const t=band();
+ const result=answerStructuredGender('كم نسبة الذكور للاناث في تخصص الأمن السيبراني',[t],['a']);
+ assert.equal(result?.status,'answered');assert.match(result!.answer,/60.00%/);assert.match(result!.answer,/1.50 : 1/);
+ assert.equal(result!.sources.length,3);
+ assert.equal(answerStructuredGender('كم نسبة الذكور للاناث في الكلية',[t,band('b','2025-2026',10)],['a','b'])?.status,'insufficient_evidence');
+ assert.equal(answerStructuredGender('كم نسبة الذكور للاناث في الكلية',[t],['hidden']),undefined);
+});

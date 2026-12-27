@@ -119,3 +119,15 @@ test('all-major reports reject inconsistent totals and never sum across document
   copies[1].content = copies[1].content.replaceAll('2026-03-29', '2025-03-29');
   assert.equal(enrollmentAnswer(report, copies, ['first', 'other'])?.status, 'insufficient_evidence');
 });
+
+test('gender ratios and differences use reconciled totals and retain all source cells', () => {
+  const q = 'كم نسبة الذكور للاناث في جميع التخصصات';
+  const a = enrollmentAnswer(q, [...breakdown(), ...breakdown('other', 99)], ['first']);
+  assert.equal(a?.status,'answered');
+  assert.match(a!.answer,/30.00%/); assert.match(a!.answer,/70.00%/); assert.match(a!.answer,/0.43 : 1/);
+  assert.match(a!.sources[0].text,/ذكور 3 · إناث 7/);
+  assert.equal(enrollmentAnswer(q,breakdown('first',99),['first'])?.status,'insufficient_evidence');
+  assert.equal(enrollmentAnswer(q,breakdown(),['other']),undefined);
+  const b=enrollmentAnswer('كم الفرق بين الذكور والاناث في تخصص علم البيانات', fixture(), ['first']);
+  assert.match(b!.answer,/الإناث أكبر بفارق \*\*1\*\*/);
+});

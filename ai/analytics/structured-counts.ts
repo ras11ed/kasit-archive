@@ -1,6 +1,7 @@
 import { normalize, genderOf, parseCount, OTHER_POPULATION } from './extract-records.ts';
 import type { AnalyticsAnswer } from './agent.ts';
 import type { StructuredTable, TableLayout } from './table-layout.ts';
+import { parseGenderCalculation, genderMetrics, genderSummary } from './gender-calculations.ts';
 
 type Degree = 'all' | 'bachelor' | 'master' | 'doctorate' | 'diploma';
 type Gender = 'male' | 'female' | 'total';
@@ -223,4 +224,52 @@ export function answerStructuredCount(question:string,tables:readonly Structured
   const lines=chosen.map((f,i)=>label+'، '+names[degree]+'، '+genderNames[gender]+'، الفترة '+(f.period??'غير محددة')+': **'+f.value+'** ['+(i+1)+'].');
   if(comparing)lines.push('الفرق: **'+(chosen[1].value-chosen[0].value)+'** [1] [2].');
   return {status:'answered',answer:lines.join('\n'),sources,steps:['structuredStatistics']};
+}
+
+
+/** Calculate only from all three reconciled observations in one approved table.
+ * Never divide a retrieved fragment or join numerators from different reports.
+ */
+export function answerStructuredGender(question: string, tables: readonly StructuredTable[], allowedIds: readonly string[]): AnalyticsAnswer | undefined {
+  const calculation = parseGenderCalculation(question);
+  if (!calculation) return;
+  const q = norm(question), allowed = new Set(allowedIds);
+  if (/قسم|department/.test(q)) return;
+  const requested = (['bachelor','master','doctorate','diploma'] as const).filter(d =>
+    d === 'bachelor' ? /بكالور|bachelor/.test(q) : d === 'master' ? /ماجستير|master/.test(q) : d === 'doctorate' ? /دكتور|phd|doctoral/.test(q) : /دبلوم|diploma/.test(q));
+  if (requested.length > 1) return unavailable('حدد درجة أكاديمية واحدة.');
+  const degree = requested[0] ?? 'all';
+  const years = [...new Set(q.match(/(?:19|20)\d{2}/g) ?? [])];
+  const all = tables.filter(t => allowed.has(t.documentId)).flatMap(t => [...factsFromBands(t), ...factsFromColumns(t)]);
+  const scopeName = norm(calculation.countQuestion).replace(/^عدد طلاب /, '').replace(/^(?:تخصص|برنامج) /, '')
+    .replace(/ (?:في |لعام |عام |سنه |in |for )?(?:19|20)\d{2}$/, '')
+    .replace(/^(?:ال)?(?:بكالوريوس|ماجستير|دكتوراه|دبلوم) /, '')
+    .replace(/ (?:ال|لل)?(?:بكالوريوس|ماجستير|دكتوراه|دبلوم)$/, '').trim();
+  const scopeKey = exact(aliases[scopeName] ?? scopeName);
+  const namesFound = [...new Set(all.filter(f => !collegeLabel(f.label) && !departmentLabel(f.label)).map(f => f.label))].filter(label => exact(label) === scopeKey);
+  if (namesFound.length > 1) return unavailable('حدد تخصصًا واحدًا لإجراء الحساب.');
+  if (!calculation.allMajors && namesFound.length !== 1) return;
+  const groups = new Map<string, Fact[]>();
+  for (const f of all) {
+    if (f.degree !== degree || (calculation.allMajors ? !collegeLabel(f.label) : norm(f.label) !== norm(namesFound[0])) || (years.length && !years.every(y => f.period?.includes(y)))) continue;
+    const key = JSON.stringify([f.t.documentId, f.t.id, f.period, norm(f.label)]);
+    const list = groups.get(key) ?? [];
+    list.push(f); groups.set(key, list);
+  }
+  const candidates: { facts: Fact[]; summary: string[]; key: string }[] = [];
+  for (const group of groups.values()) {
+    const selected = (['male','female','total'] as const).map(g => group.filter(f => f.gender === g));
+    if (selected.some(items => items.length !== 1)) return unavailable('لا يمكن التحقق من القيم أو توجد سجلات مكررة في الجدول.');
+    const facts = selected.map(items => items[0]);
+    const counts = { male: facts[0].value, female: facts[1].value, total: facts[2].value };
+    if (!genderMetrics(counts)) return unavailable('القيم ناقصة أو المجاميع غير متطابقة.');
+    const label = calculation.allMajors ? 'إجمالي الكلية' : facts[0].label;
+    const summary = genderSummary(counts, calculation.operation, calculation.femaleFirst,
+      label + '، ' + names[degree] + '، الفترة ' + (facts[0].period ?? 'غير محددة'), '[1] [2] [3]')!;
+    candidates.push({facts, summary, key: JSON.stringify([facts[0].period, counts])});
+  }
+  if (!candidates.length) return;
+  if (new Set(candidates.map(c => c.key)).size !== 1) return unavailable('توجد فترات أو أعداد مختلفة؛ حدّد الفترة أو المستند المطلوب.');
+  const {facts, summary} = candidates[0];
+  return {status:'answered', answer:summary.join('\n'), steps:['structuredStatistics','genderCalculation'], sources:facts.map((f,i)=>({reference:i+1, documentId:f.t.documentId,fileName:f.t.fileName,location:f.t.location,text:f.label+' · '+names[f.degree]+' · '+genderNames[f.gender]+' · صف '+f.row+'، عمود '+f.columns.join('، ')+' = '+f.value}))};
 }

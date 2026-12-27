@@ -26,7 +26,8 @@ import { fillDocumentVectors } from "./rag/embedding-store.ts";
 import type { IndexDocumentInput } from "./rag/types.ts";
 import { answerFromStatistics } from "./analytics/agent.ts";
 import { answerFromEnrollment } from "./analytics/enrollment-csv.ts";
-import { answerStructuredCount, isStructuredCountQuestion } from "./analytics/structured-counts.ts";
+import { answerStructuredCount, answerStructuredGender, isStructuredCountQuestion } from "./analytics/structured-counts.ts";
+import { parseGenderCalculation } from "./analytics/gender-calculations.ts";
 import { loadRecords, loadStructuredTables, readAnalytics, saveRecords } from "./analytics/records-store.ts";
 import { env } from "./env.ts";
 import { persist, restore, removeStoredResults } from "./results-store.ts";
@@ -339,7 +340,15 @@ async function ask(body: unknown) {
   }
   const conversation = withConversation(input.question, history);
 
+  const calculation = parseGenderCalculation(input.question);
   try {
+    if (calculation) {
+      const enrollment = await answerFromEnrollment(sql, input.question, documentIds);
+      if (enrollment) return enrollment;
+      const structured = answerStructuredGender(input.question, await structuredTablesForQuestion(documentIds), documentIds);
+      if (structured) return structured;
+      return {status:'insufficient_evidence', answer:'لا تتوفر قيم معتمدة ومتكاملة للذكور والإناث ضمن النطاق والفترة المطلوبة لإجراء الحساب.', sources:[], steps:['genderCalculation']};
+    }
     if (isStructuredCountQuestion(input.question)) {
       const structured = answerStructuredCount(input.question, await structuredTablesForQuestion(documentIds), documentIds);
       if(structured) return structured;
@@ -353,6 +362,7 @@ async function ask(body: unknown) {
     if (statistics) return statistics;
   } catch {
     console.error("Statistics are unavailable; searching documents instead.");
+    if (calculation) return {status:'insufficient_evidence', answer:'تعذّر التحقق من القيم المعتمدة لإجراء الحساب. حاول مرة أخرى.', sources:[], steps:['genderCalculation']};
   }
 
   try {
