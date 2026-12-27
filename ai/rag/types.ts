@@ -21,6 +21,8 @@ export interface IndexDocumentResult {
 // مدخلات السؤال
 export interface AskInput {
   question: string;
+  /** Current question without previous conversation; set by the worker. */
+  currentQuestion?: string;
 
   // ملفات مسموحة يحددها الـbackend.
   // القائمة الفارغة لا تسمح بالبحث في أي ملف.

@@ -1,4 +1,6 @@
 import { normalizeCitations } from "./citations";
+import { answerStyle, presentNumericAnswer } from "./answer-style";
+import { fallbackSearchQuery } from "./hybrid-query";
 import { createMistralSession } from './mistral-request';
 import "dotenv/config";
 import type { AskInput, AskResult } from "./types";
@@ -33,9 +35,9 @@ export async function ask(input: AskInput): Promise<AskResult> {
   }
 
   const hits = await searchDocuments(
-    input.question,
+    fallbackSearchQuery(input.question, input.currentQuestion),
     input.documentIds,
-    3
+    input.documentIds.length > 1 ? 6 : 3
   );
 
   if (hits.length === 0) {
@@ -51,6 +53,7 @@ export async function ask(input: AskInput): Promise<AskResult> {
   }));
 
   const instructions = `
+${answerStyle}
 أنت مساعد يجيب حصراً من الأدلة المرفقة.
 أجب بلغة السؤال.
 اكتب استشهادات المصادر بأرقام إنجليزية منفردة مثل [1] [2]، واجعل قائمة references تطابق كل رقم مستخدم داخل الإجابة.
@@ -157,7 +160,7 @@ export async function ask(input: AskInput): Promise<AskResult> {
     throw new Error("النموذج أعاد مرجعًا غير موجود.");
   }
 
-  const answer = normalizeCitations(result.answer, result.references);
+  const answer = presentNumericAnswer(normalizeCitations(result.answer, result.references), input.currentQuestion ?? input.question);
 
   return {
     status: "answered",

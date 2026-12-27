@@ -1,4 +1,5 @@
 import { normalizeCitations } from "./citations";
+import { answerStyle, presentNumericAnswer } from "./answer-style";
 import { createMistralSession } from './mistral-request';
 import "dotenv/config";
 import { ask } from "./ask";
@@ -39,7 +40,7 @@ const finishToolDeclaration = {
       answer: {
         type: "STRING",
         description:
-          "Answer in the question's language. Cite evidence with [1], [2], etc.",
+          "Answer in the question's language using complete sentences, including what each number represents. Cite evidence with [1], [2], etc.",
       },
       references: {
         type: "ARRAY",
@@ -145,6 +146,7 @@ export async function runAgent(
   ];
 
 const instructions = `
+${answerStyle}
 تعامل مع الأسئلة التي تمزج العربية والإنجليزية بشكل طبيعي.
 في سياق تخصصات الكلية، فسّر AI بأنه الذكاء الاصطناعي
 Artificial Intelligence، ما لم يدل السياق على معنى مختلف.
@@ -243,7 +245,8 @@ Artificial Intelligence، ما لم يدل السياق على معنى مختل
     if (call.name === "finish_answer") {
       steps.push("إنهاء الإجابة");
       try {
-        return finishAnswer(call.args, sources, steps);
+        const result = finishAnswer(call.args, sources, steps);
+        return result.status === "answered" ? { ...result, answer: presentNumericAnswer(result.answer, input.currentQuestion ?? input.question) } : result;
       } catch {
         // Discard malformed references and make one independent, validated attempt.
         const result = await ask(input);
